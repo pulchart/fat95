@@ -171,6 +171,7 @@ class RawFatBridge(HandlerBridge):
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline:
             self.launcher.run(max_cycles=200000)
+            self._deliver_timers(fast_forward=True)  # amifuse holds timer requests until then
             if self.state.crashed:
                 raise AssertionError(f"Shutdown crash: {self.snapshot()}")
             if self.state.exited:
