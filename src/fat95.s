@@ -8836,15 +8836,15 @@ rxms_loop:
 	add.w	d3,a2			;&MSDirEntry
 rxms_next:
 	move.b	(a2),d0
-	beq.w	rxms_normal		;an unused,..
+	beq	rxms_normal		;an unused,..
 
 	cmp.b	#MSDEB_DELETED,d0
-	beq.w	rxms_normal		;..deleted or..
+	beq	rxms_normal		;..deleted or..
 
 	moveq.l	#$3f,d1
 	and.b	MSDE_Flags(a2),d1
 	cmp.b	#$0f,d1
-	bne.w	rxms_normal		;..standard entry
+	bne	rxms_normal		;..standard entry
 
 ;- - an extended entry - - - - - - - - - - - - - - - - - - -
 
@@ -8853,7 +8853,7 @@ rxms_next:
 	beq.s	rxms_xcont		;continued extension
 
 	tst.w	d4
-	bpl.w	rxms_normal		;2 start entries??
+	bpl	rxms_normal		;2 start entries??
 
 	moveq.l	#$1f,d4
 	and.b	d0,d4
@@ -8865,15 +8865,15 @@ rxms_next:
 rxms_xcont:
 	subq.w	#1,d4
 	cmp.b	d0,d4
-	bne.w	rxms_normal		;wrong continuation index
+	bne	rxms_normal		;wrong continuation index
 
 	move.b	MSDE_CheckSum(a2),d0
 	cmp.b	XMSDE_FNCheck(a3),d0
-	bne.w	rxms_normal		;wrong continuation checksum
+	bne	rxms_normal		;wrong continuation checksum
 rxms_xread:
 	move.w	d4,d0
 	subq.w	#1,d0
-	bmi.w	rxms_normal		;invalid index
+	bmi	rxms_normal		;invalid index
 
 	cmp.b	#(XMSDE_Sizeof-XMSDE_FullName)/13,d0
 	bcc.s	rxms_xnext		;Name too long for struct ExtMSDirEntry
@@ -8888,46 +8888,6 @@ rxms_xnext:
 	tst.w	d3
 	bne.w	rxms_next		;on in same..
 	bra.w	rxms_loop		;..or next Block
-
-;- - the long name from the units of all extended entries - -
-
-rxms_conv:
-	movem.l	d6-d7/a6,-(sp)
-	moveq.l	#0,d5
-	move.b	XMSDE_ExtNum(a3),d5
-	mulu.w	#13,d5			;units to go
-	cmp.w	#(XMSDE_Sizeof-XMSDE_FullName)/13*13,d5
-	bhi.s	rxcv_none		;some entries were skipped
-	lea	RXU_BUF(a5),a0
-	lea	XMSDE_FullName(a3),a1
-	move.l	InvCodePage(a4),a6
-	moveq.l	#0,d7			;no pending high surrogate
-rxcv_loop:
-	subq.w	#1,d5
-	bmi.s	rxcv_end
-	moveq.l	#0,d0
-	move.w	(a0)+,d0
-	beq.s	rxcv_end		;terminator
-	bsr	ExAddUnit
-	tst.w	d0
-	beq.s	rxcv_none		;cannot be shown: short name only
-	bra.s	rxcv_loop
-rxcv_end:
-	tst.w	d7
-	bne.s	rxcv_none
-	clr.b	(a1)
-	move.l	a1,d0
-	sub.l	a3,d0
-	moveq.l	#XMSDE_FullName,d1
-	sub.w	d1,d0
-	move.b	d0,XMSDE_FNLength(a3)	;BStr length
-	bra.s	rxcv_ret
-rxcv_none:
-	clr.b	XMSDE_FullName(a3)
-	clr.b	XMSDE_FNLength(a3)
-rxcv_ret:
-	movem.l	(sp)+,d6-d7/a6
-	rts
 
 ;- - a standard entry  - - - - - - - - - - - - - - - - - - -
 
@@ -8973,6 +8933,46 @@ rxms_end:
 rxms_error:
 	moveq.l	#0,d0
 	bra.s	rxms_end
+
+;- - the long name from the units of all extended entries - -
+
+rxms_conv:
+	movem.l	d6-d7/a6,-(sp)
+	moveq.l	#0,d5
+	move.b	XMSDE_ExtNum(a3),d5
+	mulu.w	#13,d5			;units to go
+	cmp.w	#(XMSDE_Sizeof-XMSDE_FullName)/13*13,d5
+	bhi.s	rxcv_none		;some entries were skipped
+	lea	RXU_BUF(a5),a0
+	lea	XMSDE_FullName(a3),a1
+	move.l	InvCodePage(a4),a6
+	moveq.l	#0,d7			;no pending high surrogate
+rxcv_loop:
+	subq.w	#1,d5
+	bmi.s	rxcv_end
+	moveq.l	#0,d0
+	move.w	(a0)+,d0
+	beq.s	rxcv_end		;terminator
+	bsr	ExAddUnit
+	tst.w	d0
+	beq.s	rxcv_none		;cannot be shown: short name only
+	bra.s	rxcv_loop
+rxcv_end:
+	tst.w	d7
+	bne.s	rxcv_none
+	clr.b	(a1)
+	move.l	a1,d0
+	sub.l	a3,d0
+	moveq.l	#XMSDE_FullName,d1
+	sub.w	d1,d0
+	move.b	d0,XMSDE_FNLength(a3)	;BStr length
+	bra.s	rxcv_ret
+rxcv_none:
+	clr.b	XMSDE_FullName(a3)
+	clr.b	XMSDE_FNLength(a3)
+rxcv_ret:
+	movem.l	(sp)+,d6-d7/a6
+	rts
 
 ;--- names: characters outside the code page --------------
 ; Such a character is shown as % and its code point in base 32:
