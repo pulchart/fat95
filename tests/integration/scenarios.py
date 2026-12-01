@@ -2,6 +2,7 @@
 name. A check set gets the Result of a run and returns (description, ok)
 pairs: on what the guest wrote to OUT: and on the medium image."""
 
+import re
 from pathlib import Path
 
 import fatnames
@@ -196,11 +197,22 @@ def names_off(r, fs):
     ]
 
 
+STAGE = Path(__file__).resolve().parents[2] / "build/stage/fat95"
+
+
+def staged(path, name):
+    """The name and version in the $VER of a file in the release tree."""
+    m = re.search(rb"\$VER: (%s \S+) \(" % name.encode(), (STAGE / path).read_bytes())
+    return m.group(1).decode() if m else "%s ?" % name
+
+
 def installer(r, fs):
-    """Language leaves another fat95 version as it was; Install puts this fat95
-    for the CPU in place with the execute bit, ptable.library 3.0, lsptres and
-    the default language."""
+    """Language leaves another fat95 version as it was; Install puts the fat95
+    of the release tree for the CPU in place with the execute bit, its
+    ptable.library, lsptres and the default language."""
     tier = "68000" if "-a600" in str(r.d) else "68020"
+    fat95 = staged("l/%s/fat95" % tier, "fat95")
+    ptable = staged("libs/full/%s/ptable.library" % tier, "ptable.library")
     old = (r.out / "old_fat95").read_bytes() if (r.out / "old_fat95").exists() else None
     back = r._bytes("lang_after")
     after = r.text("after.txt")
@@ -208,9 +220,9 @@ def installer(r, fs):
         ("Language finished", "rc 0" in r.text("language_rc.txt")),
         ("Language left fat95 4.2 as it was", old is not None and r._bytes("fat95_mid") == old),
         ("Install finished", "rc 0" in r.text("install_rc.txt")),
-        ("L:fat95 is fat95 5.0 for %s" % tier, "fat95 5.0" in after and "[%s]" % tier in after),
+        ("L:fat95 is %s for %s" % (fat95, tier), fat95 in after and "[%s]" % tier in after),
         ("L:fat95 has the execute bit", r.text("prot.txt").strip()[-2:-1] == "e"),  # hsparwed
-        ("LIBS:ptable.library is 3.0", "ptable.library 3.0" in r.text("ptable.txt")),
+        ("LIBS:ptable.library is %s" % ptable[15:], ptable in r.text("ptable.txt")),
         ("C:lsptres copied", "lsptres" in r.text("lsptres.txt")),
         (
             "the language is english",

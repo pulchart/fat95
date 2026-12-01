@@ -211,7 +211,7 @@ scenarios:
     steps: [mount, snap, names_off]
     checks: names_off
   installer:
-    doc: "the Installer scripts of the archive in NOVICE: Language keeps another fat95 version, Install puts 5.0 in place"
+    doc: "the Installer scripts of the archive in NOVICE: Language keeps another fat95 version, Install puts this one in place"
     os: ["3.2.3-a1200", "3.2.3-a600"]
     medium: ide
     layout: {fs: fat16, table: none, sectors: 65536}
