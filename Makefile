@@ -172,8 +172,8 @@ AMIFUSE_CYCLES ?= 100
 VASMFLAGS = -Fhunkexe -nosym $(DEFINITIONS)
 
 # The handler is also loaded from an RDB by the Kickstart, whose loader knows
-# HUNK_RELOC32 but not HUNK_RELOC32SHORT.
-HANDLERFLAGS = -kick1hunks
+# HUNK_RELOC32 but not HUNK_RELOC32SHORT. -opt-allbra shortens sized branches too.
+HANDLERFLAGS = -kick1hunks -opt-allbra
 
 # CPU tier flags
 # -D__68020__=1 enables the 020+ inline math paths (mulu.l / divul.l /
