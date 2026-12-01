@@ -374,6 +374,7 @@ Not collected by `unittest`; each one is run on its own.
 | `amifuse_images.py` | library for the handler-in-the-loop tier | Reproducible FAT fixtures and the independent oracle that checks them: a pure-Python FAT parser plus fsck.fat and mtools. Images are unpartitioned regular files; never pass a device path. |
 | `amifuse_io_ab.py` | handler-in-the-loop tier | A/B device-request counts between two handler binaries. Counts requests, not Amiga wall-clock time. |
 | `amifuse_media.py` | handler-in-the-loop tier | Media removal and replacement under a running handler: the handler process is kept alive while the card is pulled, swapped or made to fail. |
+| `amifuse_short_write.py` | handler-in-the-loop tier | A write that runs into disk full writes what fits; after a delete frees space the same handle writes on, and the file holds both parts in order on FAT12, FAT16 and FAT32. fsck.fat and mtools read the result back. |
 | `amifuse_suite.py` | handler-in-the-loop tier | Packet-level matrix: the built 68020 handler is driven with real DOS packets against real FAT12, FAT16 and FAT32 images, and every result is read back in Python. Each case runs in a timed child process. |
 | `amifuse_summary.py` | CI helper for the handler-in-the-loop tier | Turn the output of make test-amifuse into a markdown summary: what each suite checks, what each case and scenario means, and its result. |
 | `audit_extenddir_check.py` | gated | Regression check: the '..' entry of a new directory names its parent, so the parent cluster survives MakeIntRef. |

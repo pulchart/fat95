@@ -12454,7 +12454,9 @@ wtf_rw_lo:
 wtf_rw_walk:
 	tst.l	d0
 	ble.s	wtf_rw_done		;chain exhausted; leave sentinel in d0
+	move.l	d1,-(sp)		;NextCluster changes d1
 	bsr	NextCluster
+	move.l	(sp)+,d1
 	subq.l	#1,d1
 wtf_rw_test:
 	tst.l	d1

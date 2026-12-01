@@ -544,6 +544,7 @@ test-amifuse: $(TARGET_020)
 	$(Q)python3 $(TESTDIR)/amifuse_format.py
 	$(Q)python3 $(TESTDIR)/amifuse_fat_names.py
 	$(Q)python3 $(TESTDIR)/amifuse_full_dir.py
+	$(Q)python3 $(TESTDIR)/amifuse_short_write.py
 
 # Per-test inventory in tests/INVENTORY.md, built from the docstrings
 test-list-update:
