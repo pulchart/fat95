@@ -81,7 +81,7 @@ Optional parameters: `work` (`build/integration`, for run.py alone), `fsuae` (`f
 | `names_pct` | all | the same names with `Control +n%`: listed with `%` escapes, `^` plain; where `Type` reads `%` as a pattern (AmigaOS) `a%880.txt` finds `a880.txt` and `a'%880.txt` the file |
 | `names_off` | all | the same names with `Control -n`: `_` for every character outside the code page, an emoji as one |
 | `install95` | all | `install95` writes every language of `dist/locale` into a copy of the handler and reads it back the same; no arguments, no mode, a missing language, a missing or write-protected handler and the handler as language file give their message and rc 10; the handler set to czech mounts the names volume, lists the names in its code page and creates one typed in it |
-| `installer` | 3.2.3 | the Installer scripts of the release tree in NOVICE, driven by clicks: Language on fat95 4.2 of the last release asks, takes No and leaves it as it was; Install puts fat95 5.0 for the CPU in place with the execute bit, ptable.library 3.0, lsptres and the language english |
+| `installer` | 3.2.3 | the Installer scripts of the release tree in NOVICE, driven by clicks: Language on fat95 4.2 of the last release asks, takes No and leaves it as it was; Install puts the fat95 and ptable.library of the release tree for the CPU in place, fat95 with the execute bit, and lsptres and the language english |
 
 ## Host tools
 
