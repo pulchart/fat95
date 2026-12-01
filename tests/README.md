@@ -38,6 +38,8 @@ replacement and write/flush-failure cases; restart cycles do not repeat these.
 
 `amifuse_full_dir.py` creates and renames objects in a directory whose last slot holds a locked entry, on FAT12, FAT16 and FAT32; it needs dosfstools and mtools.
 
+`amifuse_short_write.py` writes past disk full on FAT12, FAT16 and FAT32, frees space and writes on through the same handle; it needs dosfstools and mtools.
+
 Other image scripts run separately; see [INVENTORY.md](INVENTORY.md).
 Only `amifuse_fuse.py` needs fuse3 and access to `/dev/fuse`.
 Set `FAT95_BASELINE_DRIVER` to a second handler binary for A/B comparisons.
