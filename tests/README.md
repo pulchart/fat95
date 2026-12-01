@@ -43,6 +43,7 @@ replacement and write/flush-failure cases; restart cycles do not repeat these.
 Other image scripts run separately; see [INVENTORY.md](INVENTORY.md).
 Only `amifuse_fuse.py` needs fuse3 and access to `/dev/fuse`.
 Set `FAT95_BASELINE_DRIVER` to a second handler binary for A/B comparisons.
+`amifuse_bench.py` compares emulated CPU cycles and device requests per file operation between the built handler and a baseline, by default the newest release built in a worktree, on 68000 and 68020.
 
 ## Add or debug a test
 

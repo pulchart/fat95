@@ -366,6 +366,7 @@ Not collected by `unittest`; each one is run on its own.
 
 | file | status | what it checks |
 |---|---|---|
+| `amifuse_bench.py` | handler-in-the-loop tier | CPU cycles and device requests per file operation, the built handler against a baseline release, on emulated 68000 and 68020. |
 | `amifuse_bridge.py` | library for the handler-in-the-loop tier | Raw-FAT adapter between AmiFUSE's HandlerBridge and the fat95 handler, with the observer that records what reaches the device. Patches nothing on disk; the changes are made to the imported objects at runtime. |
 | `amifuse_fat_names.py` | handler-in-the-loop tier | FAT long names with characters outside the code page: the built handler shows them as escapes (written here with %, run with Control n% and with the default ^ swapped in, and _ under Control -n) and lists, opens, edits, creates, renames and deletes the right file or directory on FAT12, FAT16 and FAT32; a Python parser and fsck.fat read the result back. |
 | `amifuse_format.py` | handler-in-the-loop tier | ACTION_FORMAT on FAT12, FAT16 and FAT32 images: fsck.fat accepts the result and the boot sectors carry the boot code stub. |
