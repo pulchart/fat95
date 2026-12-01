@@ -1,6 +1,24 @@
-## 20261127
+## 20261201
 
 <!-- COMPONENTS:BEGIN -->
+_Components in this release_:
+
+- `fat95 5.1 (01.12.2026)` _(new)_
+- `install95 4.0 (27.11.2026)`
+- `dd 2.7 (03.10.2026)`
+- `debug95 3.20 (27.11.2026)`
+- `SetFileSize 1.1 (25.01.2026)`
+- `boot95 3.19 (25.01.2026)`
+- `lsfsres 1.3 (03.10.2026)`
+- `ptable.library 3.0 (27.11.2026)`
+- `lsptres 1.3 (15.11.2026)`
+<!-- COMPONENTS:END -->
+
+- On FAT32, writing on to an open file after a disk full error, once space is freed, no longer puts the data in the wrong place and damages the file.
+- Listing drawers is a little quicker, and so are random reads and writes on FAT32.
+
+## 20261127
+
 _Components in this release_:
 
 - `fat95 5.0 (27.11.2026)` _(new)_
@@ -12,7 +30,6 @@ _Components in this release_:
 - `lsfsres 1.3 (03.10.2026)`
 - `ptable.library 3.0 (27.11.2026)` _(new)_
 - `lsptres 1.3 (15.11.2026)`
-<!-- COMPONENTS:END -->
 
 #### Changed: file names with characters the language cannot show
 fat95 5.0 shows such characters, for example in names written on Windows in another language, as `^` codes such as `^880`, where 4.2 showed `%880`.
