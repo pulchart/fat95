@@ -5,14 +5,14 @@
 
 # Release version: YYYYMMDD package date + optional in-progress suffix
 # (-dev, -rc1, ...). Empty suffix for a final release.
-RELEASE_DATE = 20261127
+RELEASE_DATE = 20261201
 VERSION_SUFFIX =
 
 # fat95 filesystem handler version
 FAT95_MAJOR = 5
-FAT95_MINOR = 0
+FAT95_MINOR = 1
 FAT95_VERSION_SUFFIX =
-FAT95_DATE = 27.11.2026
+FAT95_DATE = 01.12.2026
 
 # Tools versions
 INSTALL95_MAJOR = 4
