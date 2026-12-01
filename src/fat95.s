@@ -11330,24 +11330,48 @@ mfw_end:
 ; d0 -> next cluster, normalized FAT marker, or FAT_READ_ERROR.
 FAT_READ_ERROR	= -10		;distinct from bad (-9) and EOC (-8..-1)
 
+; d1 <- FAT index; a0 -> &entry, d0 -> entry as on disk.
+; A hit in the most recent window skips MoveFATWindow, not the media check.
+FATEntry32	macro
+	move.l	MediaGeneration(a4),d0
+	cmp.l	MountGeneration(a4),d0
+	bne	fe32_slow\@
+	move.l	FAT32List(a4),a0
+	move.l	d1,d0
+	and.w	#~MFW_MASK,d0
+	cmp.l	F32B_Start(a0),d0
+	bne	fe32_slow\@
+	eor.l	d0,d1			;index in the window
+	lsl.l	#2,d1
+	lea	F32B_Data(a0,d1.l),a0
+	move.l	(a0),d0
+	bra	fe32_done\@
+fe32_slow\@:
+	move.l	d1,d0
+	moveq.l	#0,d1
+	bsr	MoveFATWindow		;32bit entries
+	tst.l	d0
+	beq	gfe_error
+	move.l	d0,a0
+	move.l	(a0),d0
+fe32_done\@:
+	endm
+
+gfe_err1:
+	bra	gfe_error
+
 NextCluster:
 GetFATEntry:
 	move.l	d0,d1			;FAT Index
 	move.l	FATBuffer(a4),d0
-	beq.s	gfe_error
+	beq	gfe_err1
 
 	move.l	d0,a0			;&FAT
 	tst.w	FATType(a4)
 	beq.s	gfe_12bit
 	bpl.s	gfe_16bit
 
-	move.l	d1,d0
-	moveq.l	#0,d1
-	bsr	MoveFATWindow		;32bit entries
-	tst.l	d0
-	beq.w	gfe_error
-	move.l	d0,a0
-	move.l	(a0),d0
+	FATEntry32
 	and.b	#$0f,d0			;only 28bit are actually used
 	ReverseL d0
 	cmp.l	#$0ffffff7,d0
