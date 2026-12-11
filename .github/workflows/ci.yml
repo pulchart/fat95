@@ -6,6 +6,11 @@ name: CI
   push:
     branches: [master]
   workflow_dispatch:
+    inputs:
+      stress:
+        description: Also run the stress scenarios (repository owner only)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -195,28 +200,18 @@ jobs:
     needs: [image, build]
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    timeout-minutes: ${{ matrix.stress && 70 || 45 }}  # stress: one scenario of up to 60 minutes
+    timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         include:
           - os: aros
             image: ghcr.io/pulchart/amiga-winuae-aros:latest
+            stress: ""  # the steps are shared with the stress job
           - os: apolloos
             image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
-          - os: aros
-            image: ghcr.io/pulchart/amiga-winuae-aros:latest
-            stress: stress_fat16
-          - os: aros
-            image: ghcr.io/pulchart/amiga-winuae-aros:latest
-            stress: stress_fat32
-          - os: apolloos
-            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
-            stress: stress_fat16
-          - os: apolloos
-            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
-            stress: stress_fat32
-    steps:
+            stress: ""
+    steps: &integration-steps
       - uses: actions/checkout@v7
         with:
           ref: ${{ github.event.pull_request.head.sha || github.sha }}
@@ -269,6 +264,31 @@ jobs:
             build/integration/${{ matrix.os }}/*/out/*.txt
             build/integration/${{ matrix.os }}/*/serial.txt
             build/integration/${{ matrix.os }}/*/winuae.log
+
+  # FileSystemStressTest scenarios, one per job: a manual run with stress, by the repository owner
+  stress:
+    needs: [image, build]
+    if: inputs.stress && github.triggering_actor == github.repository_owner
+    runs-on: ubuntu-latest
+    container: ${{ matrix.image }}
+    timeout-minutes: 70  # one scenario of up to 60 minutes
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: aros
+            image: ghcr.io/pulchart/amiga-winuae-aros:latest
+            stress: stress_fat16
+          - os: aros
+            image: ghcr.io/pulchart/amiga-winuae-aros:latest
+            stress: stress_fat32
+          - os: apolloos
+            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
+            stress: stress_fat16
+          - os: apolloos
+            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
+            stress: stress_fat32
+    steps: *integration-steps
 
   # the release archive from the build job's output, checked against it
   package:

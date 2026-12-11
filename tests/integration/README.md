@@ -20,7 +20,7 @@ make test-integration IT_OS=3.2.3-a1200 IT="--scenario stress_fat12"   # a stres
 tests/integration/run.py --list                      # scenarios, the OSes they run on, description
 ```
 
-`make test-integration` builds `smoke` and `noreq` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only, the scenarios, `stress_fat16` and `stress_fat32` each in its own job, in parallel, with FileSystemStressTest kept in the Actions cache.
+`make test-integration` builds `smoke` and `noreq` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only. `stress_fat16` and `stress_fat32` run in a manual CI run with `stress` set, started by the repository owner, each in its own job, with FileSystemStressTest kept in the Actions cache.
 
 In an image, as in CI:
 
