@@ -15,6 +15,7 @@
 #   steps    fragment names, in order
 #   checks   the check set in scenarios.py
 #   limit    seconds before the scenario counts as hung, if not the config's
+#   fast     68040 with JIT in warp mode: for sizes and contents, not timing
 #   stress   sizes for the FileSystemStressTest fragments: small (two writers
 #            each), large (the total) and max (the largest file)
 #   request  runs only when --scenario names it
@@ -217,7 +218,7 @@ scenarios:
     layout: {fs: fat16, table: none, sectors: 65536}
     stage: true
     old_fat95: true
-    gui: ["wait 8", "click 400 495", "wait 8", "click 511 523", "wait 2"]
+    gui: ["wait 8", "click 360 530", "wait 8", "click 514 567", "wait 2"]
     steps: [installer_prep, language_other, install_novice]
     checks: installer
   rdb_fat32:

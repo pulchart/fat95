@@ -222,17 +222,17 @@ $(wordlist 2,$(words $(GOALS)),$(GOALS)):
 	@:
 endif
 
-# FS-UAE integration suite: the guest tools built in TOOLCHAIN_IMAGE, then
-# tests/integration/run.py in the amiga-fsuae image of each OS in IT_OS, one
+# Integration suite: the guest tools built in TOOLCHAIN_IMAGE, then
+# tests/integration/run.py in the amiga-winuae image of each OS in IT_OS, one
 # after another. Needs the build (make). IT_WORK is the run directory, IT
 # passes options to run.py. The AmigaOS images are built locally.
 IT_OS ?= 3.2.3-a1200 3.1-a1200 3.2.3-a600 3.1-a600 aros apolloos
-IT_IMAGE_3.2.3-a1200 = localhost/amiga-fsuae-amigaos:3.2.3
-IT_IMAGE_3.1-a1200 = localhost/amiga-fsuae-amigaos:3.1
-IT_IMAGE_3.2.3-a600 = localhost/amiga-fsuae-amigaos:3.2.3
-IT_IMAGE_3.1-a600 = localhost/amiga-fsuae-amigaos:3.1
-IT_IMAGE_aros = ghcr.io/pulchart/amiga-fsuae-aros:latest
-IT_IMAGE_apolloos = ghcr.io/pulchart/amiga-fsuae-apolloos:latest
+IT_IMAGE_3.2.3-a1200 = localhost/amiga-winuae-amigaos:3.2.3
+IT_IMAGE_3.1-a1200 = localhost/amiga-winuae-amigaos:3.1
+IT_IMAGE_3.2.3-a600 = localhost/amiga-winuae-amigaos:3.2.3
+IT_IMAGE_3.1-a600 = localhost/amiga-winuae-amigaos:3.1
+IT_IMAGE_aros = ghcr.io/pulchart/amiga-winuae-aros:latest
+IT_IMAGE_apolloos = ghcr.io/pulchart/amiga-winuae-apolloos:latest
 IT_WORK := build/integration/$(shell date +%Y%m%d-%H%M%S)
 # $(1): run.py options after IT
 define it_run
@@ -513,9 +513,9 @@ $(TARGET_NOREQ): $(SOURCE_NOREQ) Makefile
 	$(Q)echo "  VASM    $@"
 	$(Q)vasmm68k_mot -quiet $(VASMFLAGS) $(VASMCPU_000) -o $@ $<
 
-# FS-UAE integration suite: runs outside the toolchain image, see above.
+# Integration suite: runs outside the toolchain image, see above.
 test-integration test-stress:
-	@echo "make $@ runs the amiga-fsuae images, call it outside the toolchain image" >&2; exit 1
+	@echo "make $@ runs the amiga-winuae images, call it outside the toolchain image" >&2; exit 1
 
 # Must also run when vasm is missing.
 check-test-deps:
@@ -674,8 +674,8 @@ help:
 	@echo "  test-list-update - Refresh the inventory in $(TESTDIR)/INVENTORY.md"
 	@echo "  check-test-deps  - Report what the test suites need and what is missing"
 	@echo "  lint             - ruff check and format check of the tracked Python files"
-	@echo "  test-integration - FS-UAE integration suite (IT_OS=aros picks OSes, IT= passes options)"
-	@echo "  test-stress      - FileSystemStressTest on FAT16 and FAT32 disks in FS-UAE (IT_OS as above)"
+	@echo "  test-integration - WinUAE integration suite (IT_OS=aros picks OSes, IT= passes options)"
+	@echo "  test-stress      - FileSystemStressTest on FAT16 and FAT32 disks in WinUAE (IT_OS as above)"
 	@echo "  smoke            - Build build/tools/smoke for the integration suite"
 	@echo "  noreq            - Build build/tools/noreq for the integration suite"
 	@echo ""

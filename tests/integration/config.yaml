@@ -18,18 +18,19 @@ os:
     tier: "68000"
   aros:
     setpatch: false
-    cpu: 68040-NOMMU
+    cpu: "68040"
     ide_device: ata.device
     stack: 65536
     copy: dd
   apolloos:
     setpatch: false
-    cpu: 68040-NOMMU
+    cpu: "68040"
     ide_device: uaehf.device
     ide_unit: 1
     stack: 65536
     copy: dd
+    uae: [cachesize=0]  # the WinUAE JIT crashes the emulator under ApolloOS
 # work: build/integration
-# fsuae: fs-uae
+# winuae: winuae
 # wait: 5
 # limit: 240
