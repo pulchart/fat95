@@ -195,7 +195,7 @@ jobs:
     needs: [image, build]
     runs-on: ubuntu-latest
     container: ${{ matrix.image }}
-    timeout-minutes: ${{ matrix.stress && 75 || 45 }}  # stress: two scenarios of up to 30 minutes
+    timeout-minutes: ${{ matrix.stress && 70 || 45 }}  # stress: one scenario of up to 60 minutes
     strategy:
       fail-fast: false
       matrix:
@@ -206,10 +206,16 @@ jobs:
             image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
           - os: aros
             image: ghcr.io/pulchart/amiga-winuae-aros:latest
-            stress: true
+            stress: stress_fat16
+          - os: aros
+            image: ghcr.io/pulchart/amiga-winuae-aros:latest
+            stress: stress_fat32
           - os: apolloos
             image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
-            stress: true
+            stress: stress_fat16
+          - os: apolloos
+            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
+            stress: stress_fat32
     steps:
       - uses: actions/checkout@v7
         with:
@@ -235,8 +241,8 @@ jobs:
       - name: Scenarios
         env:
           OS: ${{ matrix.os }}
-          SCENARIOS: ${{ matrix.stress && '--scenario stress_fat16 --scenario stress_fat32' || '' }}
-          SET: ${{ matrix.stress && 'stress' || 'scenarios' }}
+          SCENARIOS: ${{ matrix.stress && format('--scenario {0}', matrix.stress) || '' }}
+          SET: ${{ matrix.stress || 'scenarios' }}
         run: |
           set +e
           # shellcheck disable=SC2086 # SCENARIOS is a list of options
@@ -258,7 +264,7 @@ jobs:
         if: failure() || cancelled()
         uses: actions/upload-artifact@v7
         with:
-          name: fat95-integration-${{ matrix.os }}${{ matrix.stress && '-stress' || '' }}
+          name: fat95-integration-${{ matrix.os }}${{ matrix.stress && format('-{0}', matrix.stress) || '' }}
           path: |
             build/integration/${{ matrix.os }}/*/out/*.txt
             build/integration/${{ matrix.os }}/*/serial.txt
