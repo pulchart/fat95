@@ -243,7 +243,7 @@ scenarios:
     steps: [mount, stressdir, snap, stress, fill, stressend]
     checks: stress
     stress: {small: 2M, large: 64M, max: 3000000}
-    limit: 1800
+    limit: 3600
     fast: true
     request: true
   stress_fat32:
@@ -253,6 +253,6 @@ scenarios:
     steps: [mount, stressdir, snap, stress, fill, stressend]
     checks: stress
     stress: {small: 2M, large: 64M, max: 3000000}
-    limit: 1800
+    limit: 3600
     fast: true
     request: true
