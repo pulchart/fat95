@@ -383,7 +383,7 @@ Not collected by `unittest`; each one is run on its own.
 | `harness.py` | library | Run assembled handler routines with mocked device and Exec calls. |
 | `lsfsres_paging.py` | gated | lsfsres lists FileSystem.resource, so it walks the list under Forbid and prints from a copy; the pause between screenfuls must not reach the shell with the console left in RAW mode, and must not happen at all when either stream is redirected. Real assembled code from src/lsfsres.s, mocked dos.library and exec. |
 
-### FS-UAE integration scenarios
+### Integration scenarios
 
 Run by `make test-integration` from `integration/scenarios.yaml`; [integration/README.md](integration/README.md) describes the suite.
 

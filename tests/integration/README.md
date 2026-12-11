@@ -1,16 +1,16 @@
 # fat95 integration tests
 
-fat95 under AmigaOS 3.1, AmigaOS 3.2.3, AROS and ApolloOS in FS-UAE (A1200, and AmigaOS as an A600 with the 68000 builds): PC floppies through mfm.device and disks with FAT partitions. No PCMCIA, no compactflash.device.
+fat95 under AmigaOS 3.1, AmigaOS 3.2.3, AROS and ApolloOS in WinUAE (A1200, and AmigaOS as an A600 with the 68000 builds): PC floppies through mfm.device and disks with FAT partitions. No PCMCIA, no compactflash.device.
 
 ## Running
 
-Each OS runs in an [amiga-fsuae](https://github.com/pulchart/container-amiga-fsuae) image with podman, one after another:
+Each OS runs in an amiga-winuae image ([container-amiga-fsuae](https://github.com/pulchart/container-amiga-fsuae)) with podman, one after another:
 
 | OS | image |
 |---|---|
-| `3.2.3-a1200`, `3.1-a1200`, `3.2.3-a600`, `3.1-a600` | `localhost/amiga-fsuae-amigaos:<version>`, built locally from own install media |
-| `aros` | `ghcr.io/pulchart/amiga-fsuae-aros:latest` |
-| `apolloos` | `ghcr.io/pulchart/amiga-fsuae-apolloos:latest` |
+| `3.2.3-a1200`, `3.1-a1200`, `3.2.3-a600`, `3.1-a600` | `localhost/amiga-winuae-amigaos:<version>`, built locally from own install media |
+| `aros` | `ghcr.io/pulchart/amiga-winuae-aros:latest` |
+| `apolloos` | `ghcr.io/pulchart/amiga-winuae-apolloos:latest` |
 
 ```
 make test-integration PTABLE=...                     # every scenario on every OS, except stress_
@@ -28,7 +28,7 @@ In an image, as in CI:
 tests/integration/run.py --os aros [--scenario NAME ...] [--work DIR] [--config FILE]
 ```
 
-run.py takes the OS from the image: `AMIGA_SYSTEM` is the system directory, `AMIGA_KICKSTART` the ROM, `AMIGA_KICKSTART_EXT` its second half and `AMIGA_HD_CONTROLLER` the FS-UAE controller for disks (default `ide0`), if any.
+run.py takes the OS from the image: `AMIGA_SYSTEM` is the system directory, `AMIGA_KICKSTART` the ROM, `AMIGA_KICKSTART_EXT` its second half and `AMIGA_HD_CONTROLLER` the WinUAE controller for disks (default `ide0`), if any.
 
 ## Configuration
 
@@ -45,11 +45,11 @@ Optional per profile:
 | `stack` | `8192` | handler stack, in the mountlists and the RDB |
 | `max_transfer` | `0x20000` in mountlists, RDB default | MaxTransfer |
 | `copy` | `Copy` | command that moves files between `OUT:` and the fat95 volume |
-| `cpu` | `68020` | FS-UAE CPU |
-| `model` | `A1200` | FS-UAE Amiga model, and the image's `<model>.rom` beside `AMIGA_KICKSTART` |
+| `cpu` | `68020` | CPU: `68000`, `68020` or `68040` |
+| `model` | `A1200` | Amiga model, `A1200` or `A600`, and the image's `<model>.rom` beside `AMIGA_KICKSTART` |
 | `tier` | none | `68000`: the 68000 builds of fat95 and ptable.library |
 | `fast_memory` | `8192` | Fast RAM in KB |
-| `fsuae` | none | extra FS-UAE lines |
+| `uae` | none | extra WinUAE `.uae` lines |
 
 Builds:
 
@@ -59,7 +59,7 @@ Builds:
 | `ptable` | `dist/libs/full/68020/ptable.library`; fat95 reads partition tables through it |
 | `debug95` | this repository's `dist/`; optional, dumps the handler state into `OUT:` |
 
-Optional parameters: `work` (`build/integration`, for run.py alone), `fsuae` (`fs-uae`), `wait` (`5` seconds after a mount), `limit` (`240` seconds before a scenario counts as hung; a scenario can set its own).
+Optional parameters: `work` (`build/integration`, for run.py alone), `winuae` (`winuae`), `wait` (`5` seconds after a mount), `limit` (`240` seconds before a scenario counts as hung; a scenario can set its own).
 
 ## Scenarios
 
@@ -95,23 +95,24 @@ podman; the images bring the rest. `make test-integration` builds `smoke`, `nore
 4. Boot: the Startup-Sequence runs the steps; the guest writes its findings to `OUT:`.
 5. Checks: on `OUT:` and the medium image (mtools).
 
-FS-UAE is started a second time when it exits or the guest has not begun its steps within 60 seconds.
+WinUAE is started a second time when it exits or the guest has not begun its steps within 60 seconds.
 
 ## Emulation
 
-- Floppies run at 8x (`floppy_drive_speed = 800`).
-- Disks are attached as whole disks (`hard_drive_N_type = rdb`); type `hdf` wraps a disk without an RDB in an RDB that FS-UAE makes up.
+- Floppies run at 8x (`floppy_speed=800`).
+- The scenarios marked 68040 with JIT also run in warp mode (`warp=true`), not tied to real time; the 68040 profiles run without cycle-exact, 68000 and 68020 with it.
+- Disks are attached as whole disks (`hardfile2` without geometry), so the guest sees the disk's own RDB or none.
 - An unpartitioned medium is as large as its mountlist says, so those mountlists cover the whole disk.
 - An MBR disk has 1 MiB free after its partition. The AmigaOS 3.1 scsi.device addresses the disk through its CHS geometry and cannot reach the last blocks, so a partition up to the end fails when it fills.
 - The RDB filesystem entry carries the stack size; without it the Kickstart starts the handler on its small default stack and writes hang.
 - `noreq` turns requesters off for the shell, so a missing volume fails a step instead of blocking the run.
-- A scenario with `gui` steps runs Xvfb on display 99 at 1024x768. When the guest writes `OUT:gui`, the host moves the Amiga pointer with Amiga+cursor keys (FS-UAE has no absolute X mouse), clicks with xdotool and saves a screenshot after each step.
+- A scenario with `gui` steps runs Xvfb on display 99 at 1024x768. When the guest writes `OUT:gui`, the host moves the Amiga pointer with Amiga+cursor keys until it is there, clicks with xdotool and saves a screenshot after each step.
 - The RAM: of AmigaOS 3.1 and AROS ignores a cleared `w` bit, so `install95` meets its write-protected handler on the FAT volume.
 
 ## AROS
 
 - Info prints `read/write`; the check ignores case.
-- AROS `Copy` to and from the FS-UAE host directory (`OUT:`) fails with "object already exists" and "object is in use"; the profiles set `copy: dd`.
+- AROS `Copy` to and from the host directory (`OUT:`) fails with "object already exists" and "object is in use"; the profiles set `copy: dd`.
 - ApolloOS finds IDE only on Apollo boards, so its image puts disks on the UAE controller and the profile mounts them through `uaehf.device`.
 
 ## Not covered

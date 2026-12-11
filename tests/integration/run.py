@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
-"""fat95 under AmigaOS and AROS in FS-UAE (A1200): PC floppies through
+"""fat95 under AmigaOS and AROS in WinUAE (A1200 or A600): PC floppies through
 mfm.device and IDE disks with FAT partitions.
 
     run.py --os NAME [--config FILE] [--scenario NAME ...] [--work DIR]
     run.py --list
 
-Runs in an amiga-fsuae OS image (make test-integration): AMIGA_SYSTEM is the
+Runs in an amiga-winuae OS image (make test-integration): AMIGA_SYSTEM is the
 system directory, AMIGA_KICKSTART the ROM, AMIGA_KICKSTART_EXT its second half
-and AMIGA_HD_CONTROLLER the FS-UAE controller for disks, if any. --os names
+and AMIGA_HD_CONTROLLER the WinUAE controller for disks, if any. --os names
 the OS profile of the config, its settings and scenarios. Preparation copies the system directory and puts fat95, dd, install95,
 lsfsres and the test tools (smoke and noreq from make) on it. Each scenario
 gets its own medium image, mountlist and steps; the guest writes its findings
@@ -130,8 +130,8 @@ def old_fat95(tier):
 
 
 def prepare(cfg, osc, work, stress):
-    """The boot volume, a copy of the system directory; returns the FS-UAE
-    lines that attach it."""
+    """The boot volume, a copy of the system directory; returns the WinUAE
+    line that attaches it."""
     sysdir = work / "boot"
     shutil.copytree(os.environ["AMIGA_SYSTEM"], sysdir, symlinks=True)
     subprocess.run(["chmod", "-R", "u+w", str(sysdir)], check=True)  # an ISO tree is read-only
@@ -151,7 +151,7 @@ def prepare(cfg, osc, work, stress):
         shutil.copyfile(src, sysdir / dest)
     startup = STARTUP if osc.get("setpatch", True) else STARTUP.replace("SetPatch >NIL:\n", "")
     (sysdir / "S/Startup-Sequence").write_text(startup)
-    return ["hard_drive_2 = %s" % sysdir, "hard_drive_2_label = Boot", "hard_drive_2_priority = 10"]
+    return ["filesystem2=rw,Boot:Boot:%s,10" % sysdir]
 
 
 def fat_volume(path, fs, sectors, payload):
@@ -225,8 +225,8 @@ def medium(d, sc, payload, cfg, osc):
     return hdf, PART_START, dict(highcyl=0, surfaces=1, bpt=1, dostype="0x464154FF")
 
 
-def fsuae_pids(pgid):
-    """Live FS-UAE processes in the process group of xvfb-run."""
+def winuae_pids(pgid):
+    """Live WinUAE processes in the process group of xvfb-run."""
     pids = []
     for d in Path("/proc").iterdir():
         try:
@@ -234,22 +234,21 @@ def fsuae_pids(pgid):
         except OSError:
             continue
         name, f = stat[stat.index("(") + 1 : stat.rindex(")")], stat[stat.rindex(")") + 2 :].split()
-        if name == "fs-uae" and f[0] != "Z" and int(f[2]) == pgid:  # state, pgrp
+        if name == "winuae" and f[0] != "Z" and int(f[2]) == pgid:  # state, pgrp
             pids.append(int(d.name))
     return pids
 
 
 def stop(p):
-    # FS-UAE first: its last hard file write is flushed only on a clean exit,
-    # which losing Xvfb at the same moment cuts short
-    for pid in fsuae_pids(p.pid):
+    # WinUAE first, so it exits cleanly before Xvfb goes
+    for pid in winuae_pids(p.pid):
         with contextlib.suppress(ProcessLookupError):
             os.kill(pid, 15)
     for _ in range(30):
-        if not fsuae_pids(p.pid):
+        if not winuae_pids(p.pid):
             break
         time.sleep(0.1)
-    for sig in (15, 9):  # FS-UAE can outlive SIGTERM once the guest hangs
+    for sig in (15, 9):  # the emulator can outlive SIGTERM once the guest hangs
         try:
             os.killpg(p.pid, sig)
         except ProcessLookupError:
@@ -320,7 +319,7 @@ def pointer(img):
 
 def gui(steps, d, env):
     """Drive the Amiga GUI: "click X Y" moves the pointer there with Amiga+cursor keys
-    (FS-UAE has no absolute X mouse) and clicks, "wait S" waits; a screenshot follows each step."""
+    and clicks, "wait S" waits; a screenshot follows each step."""
     from PIL import ImageGrab
 
     for n, step in enumerate(steps, 1):
@@ -329,7 +328,7 @@ def gui(steps, d, env):
             time.sleep(float(arg[0]))
         elif what == "click":
             x, y = int(arg[0]), int(arg[1])
-            for _ in range(3):
+            for _ in range(10):  # the key steps overshoot: repeat until the pointer is there
                 cur = pointer(ImageGrab.grab(xdisplay=":%d" % DISPLAY))
                 if cur is None or (abs(x - cur[0]) <= 2 and abs(y - cur[1]) <= 2):
                     break
@@ -351,18 +350,18 @@ def gui(steps, d, env):
 
 
 def emulate(cfg, d, cfgfile, limit, name, steps=None):
-    """Run FS-UAE until the guest writes OUT:done or the limit passes. A start
+    """Run WinUAE until the guest writes OUT:done or the limit passes. A start
     that dies or shows no sign of the guest by BOOT_LIMIT is tried once more:
-    FS-UAE and Xvfb now and then fail to come up. Returns (in time, seconds)."""
+    Xvfb now and then fails to come up. Returns (in time, seconds)."""
     out = d / "out"
-    env = dict(
-        os.environ, XDG_RUNTIME_DIR=str(d / "xdg"), SDL_VIDEODRIVER="x11", SDL_AUDIODRIVER="dummy"
-    )
+    # HOME and WINUAE_INI keep the user's WinUAE settings out
+    env = dict(os.environ, HOME=str(d / "home"), WINUAE_INI=str(d / "home/winuae.ini"),
+               XDG_RUNTIME_DIR=str(d / "xdg"), SDL_VIDEODRIVER="x11", SDL_AUDIODRIVER="dummy")  # fmt: skip
     env.pop("WAYLAND_DISPLAY", None)
     xvfb = ["-n", str(DISPLAY), "-s", "-screen 0 1024x768x24"] if steps else ["-a"]
     for attempt in (1, 2):
-        with (d / "fsuae.log").open("a") as emu:
-            p = subprocess.Popen(["xvfb-run", *xvfb, cfg["fsuae"], str(cfgfile)], env=env, stdout=emu,
+        with (d / "winuae.log").open("a") as emu:
+            p = subprocess.Popen(["xvfb-run", *xvfb, cfg["winuae"], "-f", str(cfgfile)], env=env, stdout=emu,
                                  stderr=subprocess.STDOUT, start_new_session=True)  # fmt: skip
             t0 = time.monotonic()
             try:
@@ -386,13 +385,13 @@ def emulate(cfg, d, cfgfile, limit, name, steps=None):
         if (out / "log.txt").exists():
             return in_time, took
         if attempt == 1:
-            print("  %s: the guest did not start, starting FS-UAE again" % name)
+            print("  %s: the guest did not start, starting WinUAE again" % name)
     return False, took
 
 
 def run(cfg, osname, osc, boot, work, name, sc):
     d = work / name
-    for sub in ("out", "xdg", "base"):
+    for sub in ("out", "xdg", "home"):
         (d / sub).mkdir(parents=True)
     out = d / "out"
     payload, up = os.urandom(200000), os.urandom(70000)
@@ -422,39 +421,34 @@ def run(cfg, osname, osc, boot, work, name, sc):
                                copy=osc.get("copy", "Copy"))  # fmt: skip
     (out / "steps").write_text(steps)
     if sc["medium"] == "floppy":
-        attach = [
-            "floppy_drive_1 = %s" % image,
-            "writable_floppy_images = 1",
-            "floppy_drive_count = 2",
-        ]
-    else:  # a whole disk: type hdf would wrap it in a made-up RDB
-        attach = ["hard_drive_1 = %s" % image, "hard_drive_1_type = rdb",
-                  "hard_drive_1_controller = %s" % os.environ.get("AMIGA_HD_CONTROLLER", "ide0")]  # fmt: skip
+        floppies = ["nr_floppies=2", "floppy0type=0", "floppy1type=0", "floppy1=%s" % image]
+        disk = []
+    else:  # a whole disk, no geometry: the guest sees its own RDB or none
+        floppies = ["nr_floppies=0", "floppy0type=-1"]
+        ctl = os.environ.get("AMIGA_HD_CONTROLLER", "ide0")
+        disk = ["hardfile2=rw,DH1:%s,0,0,0,512,0,,%s" % (image, ctl)]
     serial = d / "serial.txt"
     serial.touch()
     rom, ext = os.environ["AMIGA_KICKSTART"], os.environ.get("AMIGA_KICKSTART_EXT")
     if "model" in osc:  # the image keeps each model's ROM as <model>.rom beside it
         rom = str(Path(rom).with_name(osc["model"] + ".rom"))
-    cpu = osc.get("cpu", "68020")
-    speed = []
-    if sc.get("fast"):  # sizes and contents, not timing: 68040 with JIT
-        cpu, speed = (
-            "68040",
-            ["jit_compiler = 1", "uae_cachesize = 16384", "uae_cpu_compatible = false"],
-        )
-    boot_lines = [
-        b for b in boot if not (sc["medium"] == "floppy" and b.startswith("writable_floppy_images"))
-    ]
+    model, cpu = osc.get("model", "A1200"), str(osc.get("cpu", "68020"))
+    jit = []
+    if sc.get("fast"):  # sizes and contents, not timing: 68040 with JIT, not tied to real time
+        cpu, jit = "68040", ["cachesize=16384", "warp=true"]
+    # the uae units in this order: OUT, a disk on the uae controller, Boot, INST
     lines = (
-        ["[fs-uae]", "amiga_model = %s" % osc.get("model", "A1200"), "cpu = %s" % cpu, "chip_memory = 2048",
-         "fast_memory = %d" % osc.get("fast_memory", 8192), "kickstart_file = %s" % rom]
-        + (["kickstart_ext_file = %s" % ext] if ext else [])
-        + boot_lines + attach + list(osc.get("fsuae", [])) + speed + stage_lines(d, sc)
-        + ["hard_drive_0 = %s" % out, "hard_drive_0_label = OUT", "hard_drive_0_priority = -128",
-           "serial_port = %s" % serial, "joystick_port_1 = none", "uae_cpu_speed = max", "floppy_drive_speed = 800",
-           "fullscreen = 0", "base_dir = %s" % (d / "base"), ""]
+        ["use_gui=no", "chipset=%s" % ("aga" if model == "A1200" else "ecs"), "chipset_compatible=%s" % model,
+         "cpu_model=%s" % cpu, "cpu_24bit_addressing=%s" % ("false" if cpu == "68040" else "true"),
+         "cpu_speed=max", "cpu_compatible=false", "chipmem_size=4",
+         "fastmem_size=%d" % (osc.get("fast_memory", 8192) // 1024), "kickstart_rom_file=%s" % rom]
+        + (["fpu_model=68040", "cycle_exact=false"] if cpu == "68040" else []) + jit  # 68000 and 68020 stay cycle-exact
+        + (["kickstart_ext_rom_file=%s" % ext] if ext else [])
+        + floppies + ["floppy_speed=800", "joyport1=none", "filesystem2=rw,OUT:OUT:%s,-128" % out]
+        + disk + boot + stage_lines(d, sc) + list(osc.get("uae", []))
+        + ["unix.serial_port=%s" % serial, ""]
     )  # fmt: skip
-    cfgfile = d / "run.fs-uae"
+    cfgfile = d / "run.uae"
     cfgfile.write_text("\n".join(lines))
     in_time, took = emulate(cfg, d, cfgfile, sc.get("limit", cfg["limit"]), name, sc.get("gui"))
     r = Result(cfg, d, image, start, dev, payload, up)
@@ -477,11 +471,7 @@ def stage_lines(d, sc):
     if not sc.get("stage"):
         return []
     shutil.copytree(STAGE, d / "stage")
-    return [
-        "hard_drive_3 = %s" % (d / "stage"),
-        "hard_drive_3_label = INST",
-        "hard_drive_3_priority = -100",
-    ]
+    return ["filesystem2=rw,INST:INST:%s,-100" % (d / "stage")]
 
 
 def handler_state(dump):
@@ -504,7 +494,7 @@ def resolve(value):
 
 def load_config(path):
     cfg = {
-        "fsuae": "fs-uae",
+        "winuae": "winuae",
         "wait": 5,
         "limit": 240,
         "work": "build/integration",
@@ -554,7 +544,7 @@ def main():
     osc = cfg["os"][a.os] or {}
     unset = [v for v in ("AMIGA_SYSTEM", "AMIGA_KICKSTART") if not os.environ.get(v)]
     if unset:
-        sys.exit("%s not set: run in an amiga-fsuae OS image" % " and ".join(unset))
+        sys.exit("%s not set: run in an amiga-winuae OS image" % " and ".join(unset))
     if osc.get("tier") == "68000":  # the 68000 builds of fat95 and ptable.library
         for k in ("fat95", "ptable"):
             cfg[k] = Path(str(cfg[k]).replace("/68020/", "/68000/"))
