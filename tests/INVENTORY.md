@@ -138,6 +138,22 @@ The smallest complete test in the suite, kept as the worked example.
 |---|---|
 | `test_ms_date_renders_a_packed_date` | MSDate2Str writes a packed FAT date as DD.MM.YYYY and leaves a1 past it. |
 
+#### `test_format.py`
+
+FormatDisk's layout and zero writes: the FAT32 cluster table and the large requests.
+
+| test | what it guards |
+|---|---|
+| `test_fat32_cluster_sizes` | 4 KiB up to 8 GiB, 8 KiB up to 16, 16 KiB up to 32 and 32 KiB above, at both sides of each step. |
+| `test_fat_covers_every_cluster` | The FAT holds an entry for every data cluster plus the two reserved ones, and FAT32 needs 65525 clusters. |
+
+| test | what it guards |
+|---|---|
+| `test_large_requests` | A FAT's zero blocks go out MaxTransfer at a time from the zero buffer, and every one ends zero. |
+| `test_buffer_smaller_than_maxtransfer` | With a buffer smaller than MaxTransfer each request takes the whole buffer. |
+| `test_without_buffer` | Without memory for the zero buffer each block is its own request, as before. |
+| `test_nothing_to_do` | A count of 0 writes nothing. |
+
 #### `test_helpers.py`
 
 Helper outputs, saved registers and condition codes.
