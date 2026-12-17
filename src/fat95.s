@@ -6908,12 +6908,18 @@ alo_fat32:
 	moveq.l	#1,d1
 	lsl.l	d0,d1			;# blocks for 4k standard clusters
 	lsr.l	d0,d2			;# Clusters
-	cmp.l	#8*1024*256+1,d2
-	bcs.s	alo_32			;> 8 Gbyte: 8k Clusters
+	cmp.l	#8*1024*256+1,d2	;the sizes Windows and macOS use:
+	bcs.s	alo_32			;up to 8 Gbyte: 4k Clusters
 
-	cmp.l	#60*1024*256+1,d2
-	bcs.s	alo_31			;> 60 Gbyte: 16k Clusters
+	cmp.l	#16*1024*256+1,d2
+	bcs.s	alo_31			;up to 16 Gbyte: 8k Clusters
 
+	cmp.l	#32*1024*256+1,d2
+	bcs.s	alo_30			;up to 32 Gbyte: 16k Clusters
+
+	add.l	d1,d1			;above: 32k Clusters
+	lsr.l	#1,d2
+alo_30:
 	add.l	d1,d1
 	lsr.l	#1,d2
 alo_31:
