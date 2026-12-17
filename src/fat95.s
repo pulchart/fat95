@@ -4155,8 +4155,10 @@ chi_error:
 ; <- BPTR_BSTR Name, LONG DosType;
 ; -> BOOL ok;
 
+FMTCHUNK	= 128*1024		;zero buffer for the FAT and root dir
+
 FormatDisk:
-	link.w	a5,#-12
+	link.w	a5,#-20			;-12: name, -16: zero buffer, -20: its blocks
 	movem.l	d2-d4/a2,-(sp)
 
 ;- - prerequisites - - - - - - - - - - - - - - - - - - - - -
@@ -4388,24 +4390,18 @@ fmd_f16:
 fmd_f12:
 	move.l	#$f9ffff00,(a2)
 fmd_fdo:
+	bsr	fmd_zalloc
 	moveq.l	#0,d2
 	move.w	FATStartBlock(a4),d2
 	move.b	NumFATCopies(a4),d4
 fmd_fat:
-	move.l	BlocksPerFAT(a4),d3
-	move.l	a2,a0
-	add.w	#MSDE_Sizeof,a2
-	bra.s	fmd_fwrite
-fmd_fblock:
-	move.l	a2,a0
-fmd_fwrite:
 	move.l	d2,d0
-	bsr	_WBlock
+	move.l	a2,a0
+	bsr	_WBlock			;first block: the reserved entries..
 	addq.l	#1,d2
+	move.l	BlocksPerFAT(a4),d3
 	subq.l	#1,d3
-	bgt.s	fmd_fblock
-
-	sub.w	#MSDE_Sizeof,a2
+	bsr	fmd_zero		;..then zeros, many blocks per request
 	subq.b	#1,d4
 	bgt.s	fmd_fat
 
@@ -4425,19 +4421,14 @@ fmd_fwrite:
 
 	move.b	BlocksPerCluster(a4),d3
 fmd_rstart:
-	move.l	a2,a0
-	add.w	#MSDE_Sizeof,a2
-	bra.s	fmd_rwrite
-fmd_rblock:
-	move.l	a2,a0
-fmd_rwrite:
 	move.l	d2,d0
-	bsr	_WBlock
+	move.l	a2,a0
+	bsr	_WBlock			;first block: the volume name..
 	addq.l	#1,d2
 	subq.l	#1,d3
-	bgt.s	fmd_rblock
+	bsr	fmd_zero		;..then zeros
+	bsr	fmd_zfree
 
-	sub.w	#MSDE_Sizeof,a2
 	moveq.l	#MSDE_Sizeof,d0
 	add.w	BlockSize(a4),d0
 	move.l	a2,a1
@@ -4460,6 +4451,76 @@ fmd_nomem:
 	move.w	#103,ErrorNum(a4)
 	moveq.l	#FALSE,d2
 	bra.s	fmd_close
+
+;--- zero buffer for FormatDisk: -16(a5) and its size in blocks at -20(a5),
+;    both 0 when there is no memory for it (fmd_zero then goes block by block)
+
+fmd_zalloc:
+	clr.l	-20(a5)
+	move.l	#FMTCHUNK,d0
+	move.l	BufMemType(a4),d1
+	or.l	#MEMF_CLEAR,d1
+	CALLEXEC AllocMem
+	move.l	d0,-16(a5)
+	beq.s	fmd_zaend
+
+	move.l	#FMTCHUNK,d0
+	move.w	BlockShift(a4),d1
+	lsr.l	d1,d0
+	move.l	d0,-20(a5)
+fmd_zaend:
+	rts
+
+fmd_zfree:
+	move.l	-16(a5),d0
+	beq.s	fmd_zfend
+
+	move.l	d0,a1
+	move.l	#FMTCHUNK,d0
+	CALLEXEC FreeMem
+	clr.l	-16(a5)
+	clr.l	-20(a5)
+fmd_zfend:
+	rts
+
+;--- write zero blocks for FormatDisk
+; d2 <- first relative block #, d2 -> the block after them
+; d3 <- block count (0 or less: nothing to do); d3 -> 0
+; a2 <- format buffer: MSDE_Sizeof bytes and a block, zero from MSDE_Sizeof on
+; Each request takes up to FMTCHUNK bytes (the device's MaxTransfer is honoured
+; in _Write). A loop with a variable step, not a counted one: it waits on
+; device I/O, so its own cost does not matter.
+
+fmd_zero:
+	tst.l	d3
+	ble.s	fmd_zend
+
+	move.l	-20(a5),d1
+	beq.s	fmd_zone		;no zero buffer: one block at a time
+
+	cmp.l	d3,d1
+	bls.s	fmd_z1
+
+	move.l	d3,d1
+fmd_z1:
+	sub.l	d1,d3
+	move.l	d1,-(sp)
+	move.l	d2,d0
+	add.l	FirstBlock(a4),d0
+	move.l	-16(a5),a0
+	bsr	_Write
+	add.l	(sp)+,d2
+	bra.s	fmd_zero
+fmd_zone:
+	move.l	d2,d0
+	lea	MSDE_Sizeof(a2),a0	;a zero block
+	bsr	_WBlock
+	addq.l	#1,d2
+	subq.l	#1,d3
+	bra.s	fmd_zero
+fmd_zend:
+	moveq.l	#0,d3
+	rts
 
 fmd_clrbuf:
 	moveq.l	#MSDE_Sizeof,d0
