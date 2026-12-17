@@ -3067,6 +3067,28 @@ GiveDiskInfo:
 	move.l	DiskState(a4),ID_DiskState(a0)
 	move.l	DiskType(a4),ID_DiskType(a0)
 
+	;Parked (inhibited, e.g. by the device on a card pull) with no
+	;medium in the drive: say "no disk" rather than "busy", so that
+	;Workbench drops the icon instead of showing "<dev>: Busy".
+	cmp.l	#ID_BUSY,DiskType(a4)
+	bne.s	gdi_2
+	tst.w	InhibitNest(a4)
+	beq.s	gdi_2
+	movem.l	a0/a2,-(sp)
+	move.l	DiskRequest(a4),a2	;TD_CHANGESTATE only: unlike DiskStatus
+	move.w	#TD_CHANGESTATE,IO_Command(a2)	;it changes no state
+	move.l	a2,a1
+	bsr	SafeDoIO
+	tst.b	d0
+	bne.s	gdi_3			;not answered: keep "busy"
+	tst.l	IO_Actual(a2)
+	beq.s	gdi_3			;a medium is in
+	move.l	(sp),a0
+	moveq.l	#ID_NONE,d0		;ID_NO_DISK_PRESENT
+	move.l	d0,ID_DiskType(a0)
+gdi_3:
+	movem.l	(sp)+,a0/a2
+gdi_2:
 	move.l	VolumeNode(a4),d0
 	lsr.l	#2,d0
 	move.l	d0,ID_VolumeNode(a0)	;BPTR
