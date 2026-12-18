@@ -357,6 +357,12 @@ Partition selection from DosType bytes and device-name suffixes.
 
 | test | what it guards |
 |---|---|
+| `test_new_entry_holds_this_code` | Without an entry for the DosType RegisterFS adds one with this version and code. |
+| `test_older_entry_points_at_this_code` | An entry of an older fat95 gets this code, version, flags and name, the old segment stays loaded. |
+| `test_same_or_newer_entry_keeps_its_code` | An entry of the same version or a newer one keeps its segment, version and name. |
+
+| test | what it guards |
+|---|---|
 | `test_init_registers_fat0_to_fat12_and_the_device_scheme` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF. |
 
 #### `test_serialize.py`
