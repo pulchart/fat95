@@ -5,7 +5,7 @@ Type:         disk/misc
 Version:      @VERSION@
 Requires:     AmigaOS 1.3+ (2.0+ for full functionality), a block device such as compactflash.device, ptable.library for auto-detect
 Architecture: m68k-amigaos
-Replaces:     disk/misc/fat95.v20261201.lha
+Replaces:     disk/misc/fat95.v20261218.lha
 Kurz:         fat12/16/32 Dateisystem-Handler
 
 fat95 - FAT12/16/32 filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
@@ -17,22 +17,11 @@ COMPONENTS IN THIS RELEASE
 WHAT'S NEW (@DATE@)
 =======================
 
-fat95 5.2:
+fat95 5.3:
 
-This release brings the following improvements, contributed by
-Willem Drijver. Thanks!
-
-* Quick format of a large FAT32 volume is several times faster, a
-  60 GByte SD card on an Apollo V4 takes 12 seconds instead of 197
-  and an 8 GByte volume on an A1200 13 seconds instead of 39.
-
-* A new FAT32 volume gets the cluster size Windows and macOS give it,
-  4 KBytes up to 8 GBytes, 8 KBytes up to 16 GBytes, 16 KBytes up to
-  32 GBytes and 32 KBytes above.
-
-* When an SD card is taken out on a device such as sagasd.device,
-  Workbench no longer shows the drive as Busy, it removes the icon as
-  with no disk in.
+* A newer fat95 in ROM, loaded with LoadModule or mounted with
+  ForceLoad = 1 takes over from an older one already registered, for
+  example from an RDB, so later mounts use the newer version.
 
 Purpose
 =======
