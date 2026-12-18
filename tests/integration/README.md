@@ -20,7 +20,7 @@ make test-integration IT_OS=3.2.3-a1200 IT="--scenario stress_fat12"   # a stres
 tests/integration/run.py --list                      # scenarios, the OSes they run on, description
 ```
 
-`make test-integration` builds `smoke` and `noreq` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only. `stress_fat16` and `stress_fat32` run in a manual CI run with `stress` set, started by the repository owner, each in its own job, with FileSystemStressTest kept in the Actions cache.
+`make test-integration` builds `smoke`, `noreq` and `nodisk` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only. `stress_fat16` and `stress_fat32` run in a manual CI run with `stress` set, started by the repository owner, each in its own job, with FileSystemStressTest kept in the Actions cache.
 
 In an image, as in CI:
 
@@ -70,6 +70,7 @@ Optional parameters: `work` (`build/integration`, for run.py alone), `winuae` (`
 | Scenario | OS | Checks |
 |---|---|---|
 | `floppy_fat12` | AmigaOS | PC 720K floppy through mfm.device: payload reads back, `smoke` passes, a written file reads back and lands on the image |
+| `floppy_nodisk` | AmigaOS | PC 720K floppy: `nodisk` (`tools/nodisk.c`) takes the disk out through uaelib, then inhibits the volume, as sagasd.device does with a card; ACTION_DISK_INFO says no disk, not busy, and after the disk is back and the inhibit ends the volume is mounted again |
 | `disk_fat16` | all | MBR FAT16 partition: the same |
 | `disk_fat32` | all | MBR FAT32 partition: the same |
 | `sf_fat32` | all | FAT32 from block 0, no partition table: the same |
@@ -85,12 +86,12 @@ Optional parameters: `work` (`build/integration`, for run.py alone), `winuae` (`
 
 ## Host tools
 
-podman; the images bring the rest. `make test-integration` builds `smoke`, `noreq` and the release tree (`make stage`) in the amiga-toolchain image first. The `installer` scenario fetches fat95 4.2 from its release once into `build/deps`, checked against its SHA-256.
+podman; the images bring the rest. `make test-integration` builds `smoke`, `noreq`, `nodisk` and the release tree (`make stage`) in the amiga-toolchain image first. The `installer` scenario fetches fat95 4.2 from its release once into `build/deps`, checked against its SHA-256.
 
 ## Phases
 
 1. Plan: the scenarios of the OS.
-2. Preparation: a copy of the system directory with fat95, dd, install95, lsfsres, ptable.library, `noreq` and `smoke`, plus FileSystemStressTest as `C:fsst` for a `stress_` scenario.
+2. Preparation: a copy of the system directory with fat95, dd, install95, lsfsres, ptable.library, `noreq`, `smoke` and `nodisk`, plus FileSystemStressTest as `C:fsst` for a `stress_` scenario.
 3. Per scenario: the medium image, a mountlist and the steps, in the host directory the guest sees as `OUT:`.
 4. Boot: the Startup-Sequence runs the steps; the guest writes its findings to `OUT:`.
 5. Checks: on `OUT:` and the medium image (mtools).

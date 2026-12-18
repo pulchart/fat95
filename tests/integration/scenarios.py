@@ -30,6 +30,22 @@ def fat(r, fs):
     ]
 
 
+def nodisk(r, fs):
+    """Taken out, then inhibited, the volume shows no disk, not busy; back and uninhibited it is mounted again."""
+    steps = dict(
+        line.split() for line in r.text("nodisk.txt").splitlines() if len(line.split()) == 2
+    )
+    mounted_type = steps.get("mounted")
+    return [
+        ("%s mounted" % fs, mounted(r)),
+        ("taken out, then inhibited: no disk", steps.get("out_inhibited") == "ffffffff"),
+        (
+            "back and uninhibited: mounted again",
+            mounted_type not in (None, "ffffffff") and steps.get("back") == mounted_type,
+        ),
+    ]
+
+
 def stress(r, fs):
     """Every FileSystemStressTest run validated and removed its files, the
     directory is empty, the image is clean and the handler's free count
@@ -241,6 +257,7 @@ CHECKS = {
     "names_pct": names_pct,
     "names_off": names_off,
     "install95": install95,
+    "nodisk": nodisk,
 }
 
 

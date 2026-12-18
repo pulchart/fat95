@@ -238,7 +238,7 @@ IT_WORK := build/integration/$(shell date +%Y%m%d-%H%M%S)
 # $(1): run.py options after IT
 define it_run
 	@podman run --rm --pull=newer --security-opt label=disable -v $(CURDIR):$(CURDIR) -w $(CURDIR) \
-		$(foreach d,$(MOUNTS),-v $(d):$(d)) -e CI_SUFFIX $(TOOLCHAIN_IMAGE) make $(MAKEOVERRIDES) smoke noreq stage
+		$(foreach d,$(MOUNTS),-v $(d):$(d)) -e CI_SUFFIX $(TOOLCHAIN_IMAGE) make $(MAKEOVERRIDES) smoke noreq nodisk stage
 	@mkdir -p $(IT_WORK); $(foreach os,$(IT_OS),{ podman run --rm --pull=newer \
 		--security-opt label=disable -v $(CURDIR):$(CURDIR) -w $(CURDIR) \
 		-v $(abspath $(IT_WORK)):$(abspath $(IT_WORK)) \
@@ -516,6 +516,15 @@ $(TARGET_NOREQ): $(SOURCE_NOREQ) Makefile
 	$(Q)echo "  VASM    $@"
 	$(Q)vasmm68k_mot -quiet $(VASMFLAGS) $(VASMCPU_000) -o $@ $<
 
+# nodisk: guest tool of the integration suite, not shipped.
+SOURCE_NODISK = tools/nodisk.c
+TARGET_NODISK = build/tools/nodisk
+nodisk: $(TARGET_NODISK)
+$(TARGET_NODISK): $(SOURCE_NODISK) Makefile
+	$(Q)mkdir -p $(dir $@)
+	$(Q)echo "  VBCC    $@"
+	$(Q)vc +aos68k -O2 -c99 -I$(NDK)/Include_H -o $@ $< -lamiga
+
 # Integration suite: runs outside the toolchain image, see above.
 test-integration test-stress:
 	@echo "make $@ runs the amiga-winuae images, call it outside the toolchain image" >&2; exit 1
@@ -681,6 +690,7 @@ help:
 	@echo "  test-stress      - FileSystemStressTest on FAT16 and FAT32 disks in WinUAE (IT_OS as above)"
 	@echo "  smoke            - Build build/tools/smoke for the integration suite"
 	@echo "  noreq            - Build build/tools/noreq for the integration suite"
+	@echo "  nodisk           - Build build/tools/nodisk for the integration suite"
 	@echo ""
 	@echo "Documentation targets:"
 	@echo "  guide / guides - Generate AmigaGuide documentation"
@@ -753,6 +763,6 @@ $(GUIDE_DEBUG95): docs/debug95.md $(VERSION_STAMP)
 	$(Q)echo "  GUIDE   $@"
 	$(Q)md2guide docs/debug95.md $@ --version $(DEBUG95_VERSION) --date $(DEBUG95_DATE) --title "debug95" --ver-title "debug95 guide"
 
-.PHONY: all fat95 fat95-080 fat95-020 fat95-000 install95 dd debug95 setfilesize boot95 lsfsres clean distclean readme release check-lha guide guides help version-readme stage FORCE test test-amifuse test-list-update check-test-deps lint test-integration test-stress smoke noreq
+.PHONY: all fat95 fat95-080 fat95-020 fat95-000 install95 dd debug95 setfilesize boot95 lsfsres clean distclean readme release check-lha guide guides help version-readme stage FORCE test test-amifuse test-list-update check-test-deps lint test-integration test-stress smoke noreq nodisk
 
 endif

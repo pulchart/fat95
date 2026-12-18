@@ -46,6 +46,8 @@ fragments:
     {copy} {dev}payload.bin OUT:got0.bin
   smoke: |  # tools/smoke.c: seeks, SetFileSize, rename, delete
     smoke {dev} >OUT:smoke.txt
+  nodisk: |  # tools/nodisk.c: the disk taken out, then the volume inhibited
+    nodisk {dev} >OUT:nodisk.txt
   write: |  # fat95 flushes lazily
     {copy} OUT:up.bin {dev}up.bin
     {copy} {dev}up.bin OUT:back0.bin
@@ -161,6 +163,12 @@ scenarios:
     os: ["3.2.3-a1200", "3.1-a1200", "3.2.3-a600", "3.1-a600"]
     steps: [mount, snap, read, smoke, write]
     checks: fat
+  floppy_nodisk:
+    doc: PC 720K floppy taken out before the inhibit, as sagasd.device does with a card
+    medium: floppy
+    os: ["3.2.3-a1200", "3.1-a1200", "3.2.3-a600", "3.1-a600"]
+    steps: [mount, snap, nodisk]
+    checks: nodisk
   disk_fat16:
     doc: disk, MBR, FAT16 partition
     medium: ide
