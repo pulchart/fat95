@@ -4482,21 +4482,30 @@ fmd_nomem:
 	bra.s	fmd_close
 
 ;--- zero buffer for FormatDisk: -16(a5) and its size in blocks at -20(a5),
-;    both 0 when there is no memory for it (fmd_zero then goes block by block)
+;    both 0 when there is no memory for it (fmd_zero then goes block by block).
+;    FMTCHUNK at most, less on a floppy, where the FATs and root dir are small.
 
 fmd_zalloc:
 	clr.l	-20(a5)
 	move.l	#FMTCHUNK,d0
+	move.w	BlockShift(a4),d1
+	lsr.l	d1,d0
+	cmp.l	RootDirEnd(a4),d0
+	bls.s	fmd_za1
+
+	move.l	RootDirEnd(a4),d0	;no zero run is longer than the area before the data
+fmd_za1:
+	move.l	d0,-(sp)
+	lsl.l	d1,d0
 	move.l	BufMemType(a4),d1
 	or.l	#MEMF_CLEAR,d1
 	CALLEXEC AllocMem
 	move.l	d0,-16(a5)
+	move.l	(sp)+,d1
+	tst.l	d0
 	beq.s	fmd_zaend
 
-	move.l	#FMTCHUNK,d0
-	move.w	BlockShift(a4),d1
-	lsr.l	d1,d0
-	move.l	d0,-20(a5)
+	move.l	d1,-20(a5)
 fmd_zaend:
 	rts
 
@@ -4505,7 +4514,9 @@ fmd_zfree:
 	beq.s	fmd_zfend
 
 	move.l	d0,a1
-	move.l	#FMTCHUNK,d0
+	move.l	-20(a5),d0
+	move.w	BlockShift(a4),d1
+	lsl.l	d1,d0
 	CALLEXEC FreeMem
 	clr.l	-16(a5)
 	clr.l	-20(a5)
