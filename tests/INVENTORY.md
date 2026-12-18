@@ -154,6 +154,12 @@ FormatDisk's layout and zero writes: the FAT32 cluster table and the large reque
 | `test_without_buffer` | Without memory for the zero buffer each block is its own request, as before. |
 | `test_nothing_to_do` | A count of 0 writes nothing. |
 
+| test | what it guards |
+|---|---|
+| `test_floppy_takes_what_it_needs` | A 720K floppy, data from block 14 on, gets a 7 KiB buffer and frees as much. |
+| `test_large_volume_takes_128k` | A FAT32 volume with the data far out gets the full 128 KiB. |
+| `test_without_memory` | Without memory the block count stays 0 and nothing is freed. |
+
 #### `test_helpers.py`
 
 Helper outputs, saved registers and condition codes.

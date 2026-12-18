@@ -130,5 +130,53 @@ class ZeroWrites(unittest.TestCase):
         self.assertEqual((writes, after), ([], 7))
 
 
+class ZeroBuffer(unittest.TestCase):
+    """fmd_zalloc takes 128 KiB for the zero buffer at most, and no more than the blocks before the data area."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.temp = tempfile.TemporaryDirectory()
+        cls.image = load(Path(cls.temp.name) / "fat95.hunk")
+
+    @classmethod
+    def tearDownClass(cls):
+        cls.temp.cleanup()
+
+    def sizes(self, data_start, memory=True):
+        """Run fmd_zalloc and fmd_zfree with the data area at `data_start`; return (bytes allocated, blocks noted, bytes freed)."""
+        h = Handler(self.image)
+        self.addCleanup(h.close)
+        h.set("ExecBase", 0x70000)
+        h.set("RootDirEnd", data_start)
+        calls = []
+
+        def alloc():
+            calls.append(h.cpu.r_reg(0))
+            h.result(ZERO if memory else 0)
+
+        def free():
+            calls.append(h.cpu.r_reg(0))
+            h.result(0)
+
+        h.trap(0x70000 + C["AllocMem"], alloc)
+        h.trap(0x70000 + C["FreeMem"], free)
+        h.run("fmd_zalloc", regs={13: FRAME})
+        blocks = h.mem.r32(FRAME - 20)
+        h.run("fmd_zfree", regs={13: FRAME})
+        return calls[0], blocks, calls[1] if len(calls) > 1 else None
+
+    def test_floppy_takes_what_it_needs(self):
+        """A 720K floppy, data from block 14 on, gets a 7 KiB buffer and frees as much."""
+        self.assertEqual(self.sizes(14), (14 * 512, 14, 14 * 512))
+
+    def test_large_volume_takes_128k(self):
+        """A FAT32 volume with the data far out gets the full 128 KiB."""
+        self.assertEqual(self.sizes(32768), (131072, 256, 131072))
+
+    def test_without_memory(self):
+        """Without memory the block count stays 0 and nothing is freed."""
+        self.assertEqual(self.sizes(32768, memory=False), (131072, 0, None))
+
+
 if __name__ == "__main__":
     unittest.main()
