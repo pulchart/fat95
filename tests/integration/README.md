@@ -4,7 +4,7 @@ fat95 under AmigaOS 3.1, AmigaOS 3.2.3, AROS and ApolloOS in WinUAE (A1200, and 
 
 ## Running
 
-Each OS runs in an amiga-winuae image ([container-amiga-fsuae](https://github.com/pulchart/container-amiga-fsuae)) with podman, one after another:
+Each OS runs in an amiga-winuae image ([container-amiga-fsuae](https://github.com/pulchart/container-amiga-fsuae)) with podman, side by side, each into `<IT_WORK>/<os>.log`, printed when all are done:
 
 | OS | image |
 |---|---|
