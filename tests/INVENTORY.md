@@ -406,6 +406,7 @@ Run by `make test-integration` from `integration/scenarios.yaml`; [integration/R
 | scenario | status | OS | what it checks |
 |---|---|---|---|
 | `floppy_fat12` | integration | 3.2.3-a1200, 3.1-a1200, 3.2.3-a600, 3.1-a600 | PC 720K floppy, FAT12, through mfm.device |
+| `floppy_nodisk` | integration | 3.2.3-a1200, 3.1-a1200, 3.2.3-a600, 3.1-a600 | PC 720K floppy taken out before the inhibit, as sagasd.device does with a card |
 | `disk_fat16` | integration | all | disk, MBR, FAT16 partition |
 | `disk_fat32` | integration | all | disk, MBR, FAT32 partition |
 | `sf_fat32` | integration | all | disk without a partition table, FAT32 from block 0 |

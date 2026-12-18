@@ -9,7 +9,7 @@ Runs in an amiga-winuae OS image (make test-integration): AMIGA_SYSTEM is the
 system directory, AMIGA_KICKSTART the ROM, AMIGA_KICKSTART_EXT its second half
 and AMIGA_HD_CONTROLLER the WinUAE controller for disks, if any. --os names
 the OS profile of the config, its settings and scenarios. Preparation copies the system directory and puts fat95, dd, install95,
-lsfsres and the test tools (smoke and noreq from make) on it. Each scenario
+lsfsres and the test tools (smoke, noreq and nodisk from make) on it. Each scenario
 gets its own medium image, mountlist and steps; the guest writes its findings
 to the host directory OUT:, and the host checks them and the image. Exit 0
 when every scenario passes.
@@ -49,6 +49,7 @@ BUILDS = {
 PATH_KEYS = ("fat95", "dd", "install95", "lsfsres", "debug95", "ptable", "work")
 SMOKE = ROOT / "build/tools/smoke"  # make smoke
 NOREQ = ROOT / "build/tools/noreq"  # make noreq
+NODISK = ROOT / "build/tools/nodisk"  # make nodisk
 FSST_URL = "https://aminet.net/disk/misc/FileSystemStressTest.lha"
 FSST_SHA256 = "33cdc3e7462459874c2674d89b2e9d79e9b445acf380bea2c309fc1066078c05"
 FSST = ROOT / "build/fsst/FileSystemStressTest"
@@ -144,6 +145,7 @@ def prepare(cfg, osc, work, stress):
     payload = [
         (NOREQ, "C/noreq"),
         (SMOKE, "C/smoke"),
+        (NODISK, "C/nodisk"),
         (cfg["dd"], "C/dd"),
         (cfg["install95"], "C/install95"),
         (cfg["lsfsres"], "C/lsfsres"),
@@ -557,7 +559,7 @@ def main():
     builds = [
         cfg[k] for k in ("fat95", "dd", "install95", "lsfsres", "ptable") if not cfg[k].exists()
     ]
-    builds += [p for p in (SMOKE, NOREQ) if not p.exists()]
+    builds += [p for p in (SMOKE, NOREQ, NODISK) if not p.exists()]
     if builds:
         sys.exit("missing builds: %s" % ", ".join(map(shown, builds)))
     names = a.scenario or [n for n in SCENARIOS if not SCENARIOS[n].get("request")]

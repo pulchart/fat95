@@ -103,7 +103,7 @@ jobs:
       - name: Trust the checkout, which another user owns
         run: git config --global --add safe.directory '*'
       - name: Build fat95, the tools, the bundled ptable.library, the guides and the guest tools
-        run: make all guides smoke noreq
+        run: make all guides smoke noreq nodisk
       - name: Summary
         run: |
           {
