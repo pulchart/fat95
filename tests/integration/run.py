@@ -22,6 +22,7 @@ import os
 import shutil
 import subprocess
 import sys
+import tempfile
 import time
 import urllib.request
 from pathlib import Path
@@ -99,34 +100,39 @@ def sh(*a, **k):
     return subprocess.run([str(x) for x in a], check=True, capture_output=True, **k)
 
 
+def fetch(url, sha256, dest):
+    """An lha archive, checked and unpacked once into the directory dest.
+    Unpacked beside it and renamed into place, so profiles running side by
+    side never see half an archive."""
+    if dest.exists():
+        return
+    data = urllib.request.urlopen(url).read()
+    if hashlib.sha256(data).hexdigest() != sha256:
+        sys.exit("%s: unexpected SHA-256" % url)
+    dest.parent.mkdir(parents=True, exist_ok=True)
+    tmp = Path(tempfile.mkdtemp(prefix=dest.name + ".", dir=dest.parent))
+    tmp.chmod(0o755)
+    lha = tmp / url.rsplit("/", 1)[-1]
+    lha.write_bytes(data)
+    sh("lha", "-xqw=%s" % tmp, lha)
+    # lha keeps the archive's owner, a foreign uid outside the container
+    sh("chown", "-R", "%d:%d" % (os.getuid(), os.getgid()), tmp)
+    try:
+        tmp.rename(dest)
+    except OSError:  # another profile got there first
+        shutil.rmtree(tmp)
+
+
 def fsst():
     """FileSystemStressTest from Aminet, fetched once into build/fsst."""
-    if not FSST.exists():
-        data = urllib.request.urlopen(FSST_URL).read()
-        if hashlib.sha256(data).hexdigest() != FSST_SHA256:
-            sys.exit("%s: unexpected SHA-256" % FSST_URL)
-        lha = FSST.parent / "FileSystemStressTest.lha"
-        lha.parent.mkdir(parents=True, exist_ok=True)
-        lha.write_bytes(data)
-        sh("lha", "-xqw=%s" % FSST.parent, lha)
-        # lha keeps the archive's owner, a foreign uid outside the container
-        sh("chown", "-R", "%d:%d" % (os.getuid(), os.getgid()), FSST.parent)
+    fetch(FSST_URL, FSST_SHA256, FSST.parent)
     return FSST
 
 
 def old_fat95(tier):
     """fat95 of the last release for a CPU tier, fetched once into build/deps."""
-    dest = OLD_FAT95 / "fat95/l" / tier / "fat95"
-    if not dest.exists():
-        data = urllib.request.urlopen(OLD_FAT95_URL).read()
-        if hashlib.sha256(data).hexdigest() != OLD_FAT95_SHA256:
-            sys.exit("%s: unexpected SHA-256" % OLD_FAT95_URL)
-        lha = OLD_FAT95 / "fat95.lha"
-        lha.parent.mkdir(parents=True, exist_ok=True)
-        lha.write_bytes(data)
-        sh("lha", "-xqw=%s" % OLD_FAT95, lha)
-        sh("chown", "-R", "%d:%d" % (os.getuid(), os.getgid()), OLD_FAT95)
-    return dest
+    fetch(OLD_FAT95_URL, OLD_FAT95_SHA256, OLD_FAT95)
+    return OLD_FAT95 / "fat95/l" / tier / "fat95"
 
 
 def prepare(cfg, osc, work, stress):

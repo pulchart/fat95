@@ -223,8 +223,9 @@ $(wordlist 2,$(words $(GOALS)),$(GOALS)):
 endif
 
 # Integration suite: the guest tools built in TOOLCHAIN_IMAGE, then
-# tests/integration/run.py in the amiga-winuae image of each OS in IT_OS, one
-# after another. Needs the build (make). IT_WORK is the run directory, IT
+# tests/integration/run.py in the amiga-winuae image of each OS in IT_OS, side
+# by side, each into IT_WORK/<os>.log, printed when all are done. Needs the
+# build (make). IT_WORK is the run directory, IT
 # passes options to run.py. The AmigaOS images are built locally.
 IT_OS ?= 3.2.3-a1200 3.1-a1200 3.2.3-a600 3.1-a600 aros apolloos
 IT_IMAGE_3.2.3-a1200 = localhost/amiga-winuae-amigaos:3.2.3
@@ -238,11 +239,13 @@ IT_WORK := build/integration/$(shell date +%Y%m%d-%H%M%S)
 define it_run
 	@podman run --rm --pull=newer --security-opt label=disable -v $(CURDIR):$(CURDIR) -w $(CURDIR) \
 		$(foreach d,$(MOUNTS),-v $(d):$(d)) -e CI_SUFFIX $(TOOLCHAIN_IMAGE) make $(MAKEOVERRIDES) smoke noreq stage
-	@mkdir -p $(IT_WORK); rc=0; $(foreach os,$(IT_OS),podman run --rm --pull=newer \
+	@mkdir -p $(IT_WORK); $(foreach os,$(IT_OS),{ podman run --rm --pull=newer \
 		--security-opt label=disable -v $(CURDIR):$(CURDIR) -w $(CURDIR) \
 		-v $(abspath $(IT_WORK)):$(abspath $(IT_WORK)) \
 		$(IT_IMAGE_$(os)) python3 $(TESTDIR)/integration/run.py --os $(os) \
-		--work $(abspath $(IT_WORK))/$(os) $(IT) $(1) || rc=1;) exit $$rc
+		--work $(abspath $(IT_WORK))/$(os) $(IT) $(1) >$(IT_WORK)/$(os).log 2>&1; \
+		echo $$? >$(IT_WORK)/$(os).rc; } &) wait; rc=0; \
+		for os in $(IT_OS); do cat $(IT_WORK)/$$os.log; [ "$$(cat $(IT_WORK)/$$os.rc)" = 0 ] || rc=1; done; exit $$rc
 endef
 .PHONY: test-integration test-stress
 test-integration:
