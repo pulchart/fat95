@@ -1,6 +1,28 @@
-## 20261201
+## 20261218
 
 <!-- COMPONENTS:BEGIN -->
+_Components in this release_:
+
+- `fat95 5.2 (18.12.2026)` _(new)_
+- `install95 4.0 (27.11.2026)`
+- `dd 2.7 (03.10.2026)`
+- `debug95 3.20 (27.11.2026)`
+- `SetFileSize 1.1 (25.01.2026)`
+- `boot95 3.19 (25.01.2026)`
+- `lsfsres 1.3 (03.10.2026)`
+- `ptable.library 3.0 (27.11.2026)`
+- `lsptres 1.3 (15.11.2026)`
+<!-- COMPONENTS:END -->
+
+#### fat95 5.2
+This release brings the following improvements, contributed by Willem Drijver (@WDrijver). Thanks!
+
+- Quick format of a large FAT32 volume is several times faster, a 60 GByte SD card on an Apollo V4 takes 12 seconds instead of 197 and an 8 GByte volume on an A1200 13 seconds instead of 39.
+- A new FAT32 volume gets the cluster size Windows and macOS give it, 4 KBytes up to 8 GBytes, 8 KBytes up to 16 GBytes, 16 KBytes up to 32 GBytes and 32 KBytes above.
+- When an SD card is taken out on a device such as sagasd.device, Workbench no longer shows the drive as Busy, it removes the icon as with no disk in.
+
+## 20261201
+
 _Components in this release_:
 
 - `fat95 5.1 (01.12.2026)` _(new)_
@@ -12,8 +34,8 @@ _Components in this release_:
 - `lsfsres 1.3 (03.10.2026)`
 - `ptable.library 3.0 (27.11.2026)`
 - `lsptres 1.3 (15.11.2026)`
-<!-- COMPONENTS:END -->
 
+#### fat95 5.1
 - On FAT32, writing on to an open file after a disk full error, once space is freed, no longer puts the data in the wrong place and damages the file.
 - Listing drawers is a little quicker, and so are random reads and writes on FAT32.
 
