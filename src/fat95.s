@@ -721,21 +721,24 @@ MINCLUSTERS16	= $ff7-2		;$ff7 = "bad FAT12 cluster"
 MINCLUSTERS32	= $fff7-2		;$fff7 = "bad FAT16 cluster"
 
 ;struct FAT32Buffer
-F32B_Node	= 0
-F32B_Start	= 8
-F32B_Flags	= 12
-F32B_Data	= 16
-F32B_Sizeof	= $4010
+	rsreset
+F32B_Node		rs.b	8
+F32B_Start		rs.l	1
+F32B_Flags		rs.l	1
+F32B_Data		rs.b	$4000
+F32B_Sizeof		rs.b	0
 
 ;struct ExtDosList
-XDOL_XLockList	= DOL_Sizeof
-XDOL_Name	= DOL_Sizeof+12
-XDOL_Sizeof	= DOL_Sizeof+28
+	rsset	DOL_Sizeof
+XDOL_XLockList		rs.b	12
+XDOL_Name		rs.b	16
+XDOL_Sizeof		rs.b	0
 
 ;struct DiskKey
-DKEY_BlockNum	= 0
-DKEY_Offset	= 4
-DKEY_Sizeof	= 6
+	rsreset
+DKEY_BlockNum		rs.l	1
+DKEY_Offset		rs.w	1
+DKEY_Sizeof		rs.b	0
 
 ;struct MSDirEntry		MS-DOS directory entry
 MSDE_Name	= 0		;8 chars, space padded
@@ -757,16 +760,17 @@ MSDE_Sizeof	= 32
 MAXNAMELEN	= 104		;per file or directory
 
 ;struct ExtMSDirEntry
-XMSDE_Key	= 32		;location of standard entry
-XMSDE_Offset	= 36
-XMSDE_ExtKey	= 38		;location of first extended entry or 0
-XMSDE_ExtOffset = 42
-XMSDE_unused	= 44
-XMSDE_ExtNum	= 46		;count of extended entries
-XMSDE_FNCheck	= 47		;checksum for extended entries
-XMSDE_FNLength	= 48		;long name as both BStr and CStr
-XMSDE_FullName	= 49		;room for 8 extensions (8*13+3 chars)
-XMSDE_Sizeof	= 156		;longword aligned
+	rsset	MSDE_Sizeof
+XMSDE_Key		rs.l	1		;location of standard entry
+XMSDE_Offset		rs.w	1
+XMSDE_ExtKey		rs.l	1		;location of first extended entry or 0
+XMSDE_ExtOffset		rs.w	1
+XMSDE_unused		rs.w	1
+XMSDE_ExtNum		rs.b	1		;count of extended entries
+XMSDE_FNCheck		rs.b	1		;checksum for extended entries
+XMSDE_FNLength		rs.b	1		;long name as both BStr and CStr
+XMSDE_FullName		rs.b	8*13+3		;room for 8 extensions
+XMSDE_Sizeof		rs.b	0
 
 ;MSDE_Name[0] special values
 MSDEB_UNUSED	= 0		;never used before (no need to scan further)
@@ -781,17 +785,18 @@ MSDEB_DELETED	= $e5		;deleted
 ;5 = not archived
 
 ;struct XLock
-XL_Node		= 0		;struct MinNode
-XL_OpenCnt	= 8		;<0 when opened exclusively
-XL_Flags	= 10		;see below
-XL_Parent	= 12		;struct XLock *parent
-XL_Volume	= 16		;struct DosList *Volume
-XL_FilePos	= 20		;highest seen byte offs..
-XL_FileChain	= 24		;..and cluster
-XL_MSDE		= 28		;struct ExtMSDirEntry
+	rsreset
+XL_Node			rs.b	8		;struct MinNode
+XL_OpenCnt		rs.w	1		;<0 when opened exclusively
+XL_Flags		rs.w	1		;see below
+XL_Parent		rs.l	1		;struct XLock *parent
+XL_Volume		rs.l	1		;struct DosList *Volume
+XL_FilePos		rs.l	1		;highest seen byte offs..
+XL_FileChain		rs.l	1		;..and cluster
+XL_MSDE			rs.b	XMSDE_Sizeof	;struct ExtMSDirEntry
 XL_Key		= XL_MSDE+XMSDE_Key
 XL_Offset	= XL_MSDE+XMSDE_Offset
-XL_Sizeof	= XL_MSDE+XMSDE_Sizeof
+XL_Sizeof		rs.b	0
 
 ;XL_Flags
 ;bit #	15	= "there are open and changed files in this directory"
@@ -802,26 +807,28 @@ FORCE_MODE	= $3fffffff	;create always
 INTERNAL_MODE	= $dfffffff	;allow multiple opens of exclusive locks
 
 ;struct FileHandleExtension	;pointer to that in FH_Arg1
-XFH_Node	= 0
-XFH_XLock	= 8
-XFH_CurrentPos	= 12
-XFH_Cluster	= 16
+	rsreset
+XFH_Node		rs.b	8
+XFH_XLock		rs.l	1
+XFH_CurrentPos		rs.l	1
+XFH_Cluster		rs.l	1
 ; Current cluster: 0 for an empty file, >0 for data, <0 at chain end/error.
-XFH_Changed	= 20		;0 or 1
-;22.w unused
-XFH_Sizeof	= 24
+XFH_Changed		rs.w	1		;0 or 1
+			rs.w	1		;unused
+XFH_Sizeof		rs.b	0
 
 ;struct BlockBuffer
-BB_Node		= 0		;struct MinNode for chaining in BlockList
-BB_BlockNum	= 8		;0 = start of volume
-BB_Blocks	= 12
-;16.l unused
-BB_OpenCnt	= 20		;access count; Bit 15 = "changed"
-BB_Flags	= 22		;Bit 1 = "directory buffer"
-				;Bit 2 = "root directory"
-				;Bit 3 = "single block"
-BB_DirtyFlags	= 24
-BB_Data		= 40		;block contents here
+	rsreset
+BB_Node			rs.b	8		;struct MinNode for chaining in BlockList
+BB_BlockNum		rs.l	1		;0 = start of volume
+BB_Blocks		rs.l	1
+			rs.l	1		;unused
+BB_OpenCnt		rs.w	1		;access count; Bit 15 = "changed"
+BB_Flags		rs.w	1		;Bit 1 = "directory buffer"
+						;Bit 2 = "root directory"
+						;Bit 3 = "single block"
+BB_DirtyFlags		rs.b	16
+BB_Data			rs.b	0		;block contents here
 
 ;NewFlags - deferred operations:
 ;Bit	0 = turn off motor (floppy/ZIP drives only)

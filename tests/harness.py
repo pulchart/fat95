@@ -44,17 +44,33 @@ def source_lines(path=ROOT / "src/fat95.s"):
 
 
 def constants():
+    """The constants and rs fields of src/fat95.s, counted as the assembler does."""
     result = {}
+    rs = 0
+
+    def value(expr):
+        expr = re.sub(r"\$([\da-fA-F]+)", r"0x\1", expr)
+        expr = re.sub(r"%([01]+)", r"0b\1", expr)
+        # Only evaluate arithmetic constant declarations from this source.
+        if not re.fullmatch(r"[\w\s+*/()<>|&~^-]+", expr):
+            raise SyntaxError(expr)
+        return int(eval(expr.replace("__RS", str(rs)), {"__builtins__": {}}, result))
+
     for line in source_lines():
-        match = re.match(r"^(\w+)\s*=\s*([^;]+)", line)
-        if match:
-            name, expr = match.groups()
-            expr = re.sub(r"\$([\da-fA-F]+)", r"0x\1", expr)
-            expr = re.sub(r"%([01]+)", r"0b\1", expr)
-            # Only evaluate arithmetic constant declarations from this source.
-            if re.fullmatch(r"[\w\s+*/()<>|&~^-]+", expr):
-                with contextlib.suppress(NameError, SyntaxError, TypeError):
-                    result[name] = int(eval(expr, {"__builtins__": {}}, result))
+        line = line.split(";")[0]
+        with contextlib.suppress(NameError, SyntaxError, TypeError):
+            if re.match(r"^\s+rsreset\s*$", line):
+                rs = 0
+            elif match := re.match(r"^\s+rsset\s+(.+)", line):
+                rs = value(match[1])
+            elif match := re.match(r"^\s+RSALIGN\s+(\d+)", line):
+                rs = (rs + int(match[1]) - 1) // int(match[1]) * int(match[1])
+            elif match := re.match(r"^(\w+)?\s+rs\.([bwl])\s+(.+)", line):
+                if match[1]:
+                    result[match[1]] = rs
+                rs += {"b": 1, "w": 2, "l": 4}[match[2]] * value(match[3])
+            elif match := re.match(r"^(\w+)\s*=\s*(.+)", line):
+                result[match[1]] = value(match[2])
     return result
 
 

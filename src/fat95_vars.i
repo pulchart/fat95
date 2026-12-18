@@ -1,39 +1,40 @@
 ; fat95 handler globals, offsets from the base in a4. debug95 dumps them,
 ; tools/parse_debug95.py reads them and make runs its --check first.
-; .b, .w or .l at the start of a comment sets the field size, and a second
-; width (.w .l) allows that access in fat95.s too.
+; rs sets the field size; .w or .l at the start of a comment allows that
+; wider access in fat95.s too.
 
 ;Debug Info
-DebugSize	=   0
-DebugVersion	=   4		;.w version << 8 + revision
-;6.w unused
+	rsreset
+DebugSize		rs.l	1
+DebugVersion		rs.w	1		;version << 8 + revision
+			rs.w	1		;unused
 
 ;system linkage
-DosBase		=   8
-DeviceNode	=  12
-VolumeNode	=  16
-StartupMsg	=  20
+DosBase			rs.l	1
+DeviceNode		rs.l	1
+VolumeNode		rs.l	1
+StartupMsg		rs.l	1
 
-DosPacket	=  24
-pr_MsgPort	=  28
-ReplyPort	=  32
-SignalSet	=  36
+DosPacket		rs.l	1
+pr_MsgPort		rs.l	1
+ReplyPort		rs.l	1
+SignalSet		rs.l	1
 
-ExecBase	=  40
-IntBase		=  44
-TimeRequest	=  48
+ExecBase		rs.l	1
+IntBase			rs.l	1
+TimeRequest		rs.l	1
 
 ;mfm.device
-DevName		=  52
-UnitNumber	=  56
-DeviceFlags	=  60
-DiskRequest	=  64
-DiskReq2	=  68
-ReadCmd		=  72		;.w .l, also longword with WriteCmd
-WriteCmd	=  74
-UpdateCmd	=  76
-CmdFlags	=  78
-QueryResult	=  80		;embedded struct NSDeviceQueryResult
+DevName			rs.l	1
+UnitNumber		rs.l	1
+DeviceFlags		rs.l	1
+DiskRequest		rs.l	1
+DiskReq2		rs.l	1
+ReadCmd			rs.w	1		;.l, also longword with WriteCmd
+WriteCmd		rs.w	1
+UpdateCmd		rs.w	1
+CmdFlags		rs.w	1
+QueryResult		rs.b	16		;embedded struct NSDeviceQueryResult
 
 ;CmdFlags
 ;$0001	ETD_ commands available
@@ -50,158 +51,159 @@ QueryResult	=  80		;embedded struct NSDeviceQueryResult
 ;	("m" option; the user's own risk, writes corrupt the volume)
 
 ;logical partition layout
-BlockSize	=  96
-BlockShift	=  98		;log2(Bytes/Block)
-BlockMask	= 100		;Byte mask
-FirstBlock	= 104		;partition offset from media start
-TotalBlocks	= 108		;Partition size
-HiddenBlocks	= 112		;offset from partition table instance or 0
-PartitionNum	= 116		;0 = no partition table
-BlocksPerTrack	= 118
-Surfaces	= 120
-NumFATCopies	= 122
-BlocksPerCluster = 123
-RootDirEntries	= 124
-FATStartBlock	= 126
-BlocksPerFAT	= 128
-RootStartBlock	= 132
-RootDirEnd	= 136
-LastCluster	= 140
-ClusterShift	= 144		;log2(Blocks/Cluster)
-ClusterSniff	= 146		;# blocks in last cluster if smaller
-ClusterSize	= 148
-ClusterMask	= 152		;Byte mask
-ClusterBlockMask = 156		;block number mask
-RootCluster	= 160
-FSInfoBlock	= 164
-BootSignature	= 168
+BlockSize		rs.w	1
+BlockShift		rs.w	1		;log2(Bytes/Block)
+BlockMask		rs.l	1		;Byte mask
+FirstBlock		rs.l	1		;partition offset from media start
+TotalBlocks		rs.l	1		;Partition size
+HiddenBlocks		rs.l	1		;offset from partition table instance or 0
+PartitionNum		rs.w	1		;0 = no partition table
+BlocksPerTrack		rs.w	1
+Surfaces		rs.w	1
+NumFATCopies		rs.b	1
+BlocksPerCluster	rs.b	1
+RootDirEntries		rs.w	1
+FATStartBlock		rs.w	1
+BlocksPerFAT		rs.l	1
+RootStartBlock		rs.l	1
+RootDirEnd		rs.l	1
+LastCluster		rs.l	1
+ClusterShift		rs.w	1		;log2(Blocks/Cluster)
+ClusterSniff		rs.w	1		;# blocks in last cluster if smaller
+ClusterSize		rs.l	1
+ClusterMask		rs.l	1		;Byte mask
+ClusterBlockMask	rs.l	1		;block number mask
+RootCluster		rs.l	1
+FSInfoBlock		rs.l	1
+BootSignature		rs.l	1
 
 ;partition search
-LastReadBlock	= 172		;last block read, for debugging
-LastReadError	= 176
-SearchCount	= 177
-SearchMode	= 178
-PartitionSelector = 179		;resolved partition selector (0..255)
+LastReadBlock		rs.l	1		;last block read, for debugging
+LastReadError		rs.b	1
+SearchCount		rs.b	1
+SearchMode		rs.b	1
+PartitionSelector	rs.b	1		;resolved partition selector (0..255)
 
 ;physikal media layout
-PhysSize	= 180		;device sector size in bytes, 512 at least
-PhysShift	= 184		;log2(Blocks/Sector)
-PhysFlags	= 186
-TotalSectors	= 188
-Cylinders	= 192
-CylSectors	= 196
+PhysSize		rs.l	1		;device sector size in bytes, 512 at least
+PhysShift		rs.w	1		;log2(Blocks/Sector)
+PhysFlags		rs.w	1
+TotalSectors		rs.l	1
+Cylinders		rs.l	1
+CylSectors		rs.l	1
 
 ;File Allocation Table
-FATBuffer	= 200
-FATBufSize	= 204		;in bytes and in..
-FATBNum		= 208		;..blocks (per segment for FAT32)
-FATFlags	= 212
-FATType		= 216		;0 = FAT12, 1 = FAT16, -1 = FAT32, 2 = auto
-PartClaimed	= 218		;.w 1 = our partition is mounted by another
-				;handler (access errors map to 202 "in use")
-FAT32List	= 220		;embedded struct List
+FATBuffer		rs.l	1
+FATBufSize		rs.l	1		;in bytes and in..
+FATBNum			rs.l	1		;..blocks (per segment for FAT32)
+FATFlags		rs.l	1
+FATType			rs.w	1		;0 = FAT12, 1 = FAT16, -1 = FAT32, 2 = auto
+PartClaimed		rs.w	1		;1 = our partition is mounted by another
+						;handler (access errors map to 202 "in use")
+FAT32List		rs.b	12		;embedded struct List
 
 ;Block buffer
-BufList		= 232		;embedded struct List
-NormBufsUsed	= 244		;dont reorder these 4!!!
-NormBufsNum	= 246
-DirBufsUsed	= 248
-DirBufsMin	= 250
-SingleBuf	= 252
-SingleSize	= 256
+BufList			rs.b	12		;embedded struct List
+NormBufsUsed		rs.w	1		;dont reorder these 4!!!
+NormBufsNum		rs.w	1
+DirBufsUsed		rs.w	1
+DirBufsMin		rs.w	1
+SingleBuf		rs.l	1
+SingleSize		rs.l	1
 
 ;XLock`s
-RootXLock	= 260
-NewObject	= 264
+RootXLock		rs.l	1
+NewObject		rs.l	1
 
 ;FileHandleExtensions
-FileList	= 268		;embedded struct List
+FileList		rs.b	12		;embedded struct List
 
 ;volume properties
-SerialNum	= 280
-DiskType	= 284		;ID_ value, -1 = no disk
-DiskState	= 288		;80 = write protected, 81 = validating,
-				;82 = validated
-FreeClusters	= 292
-NextFreeCluster	= 296		;scan for free clusters starting here
-LastVolName	= 300		;14 chars
+SerialNum		rs.l	1
+DiskType		rs.l	1		;ID_ value, -1 = no disk
+DiskState		rs.l	1		;80 = write protected, 81 = validating,
+						;82 = validated
+FreeClusters		rs.l	1
+NextFreeCluster		rs.l	1		;scan for free clusters starting here
+LastVolName		rs.b	14		;14 chars
 
 ;status flags
-ErrorNum	= 314		;0 (OK) or DOS error #
-InhibitNest	= 316		;INHIBITED
-DiskChanged	= 318
-NewFlags	= 320
-NoRequest	= 322		;suppress requester
-PleaseUnmount	= 324
-SoftLocked	= 326		;write protection..
-PassKey		= 328		;..with key
-NumLocks	= 332
+ErrorNum		rs.w	1		;0 (OK) or DOS error #
+InhibitNest		rs.w	1		;INHIBITED
+DiskChanged		rs.w	1
+NewFlags		rs.w	1
+NoRequest		rs.w	1		;suppress requester
+PleaseUnmount		rs.w	1
+SoftLocked		rs.w	1		;write protection..
+PassKey			rs.l	1		;..with key
+NumLocks		rs.l	1
 
 ;background activity
-BackgroundJob	= 336
-BackgroundData	= 340
+BackgroundJob		rs.l	1
+BackgroundData		rs.l	1
 
 ;private DosEnvec duplicate
-EnvecBuf	= 344
+EnvecBuf		rs.b	80
 NumBuffers	= EnvecBuf+DE_NumBuffers+2 ;.w
 BufMemType	= EnvecBuf+DE_BufMemType
 DosType		= EnvecBuf+DE_DosType
 
 ;Interrupt-Server
-ChangeInt	= 424		;embedded struct Interrupt
+ChangeInt		rs.b	24		;embedded struct Interrupt
 
 ;report disk change
-InputRequest	= 448
-InputEvent	= 452		;embedded struct InputEvent
+InputRequest		rs.l	1
+InputEvent		rs.b	24		;embedded struct InputEvent
 
 ;direct SCSI
-SCSIStruct	= 476
-SCSICmdLine	= 508
-SCSIBuffer	= 524
+SCSIStruct		rs.b	32
+SCSICmdLine		rs.b	16
+SCSIBuffer		rs.l	1
 
 ;progress display
-GrafBase	= 528
+GrafBase		rs.l	1
 
 ;user interface texts
-UIText		= 532
+UIText			rs.b	64
 
 ;unicode maps
-CodePage	= 596
-InvCodeLen	= 600
-InvCodePage	= 604
+CodePage		rs.l	1
+InvCodeLen		rs.l	1
+InvCodePage		rs.l	1
 
 ;OEM charset maps: one block, the inverse map then the forward one
-OemPage		= 608		;Amiga $a0..$ff -> upper case OEM
-InvOemPage	= 612		;OEM $80..$ff -> Amiga
+OemPage			rs.l	1		;Amiga $a0..$ff -> upper case OEM
+InvOemPage		rs.l	1		;OEM $80..$ff -> Amiga
 
 ;SCSI Sense data
-SenseBuffer	= 616
+SenseBuffer		rs.b	258
 
 ;FSInfo publication and per-insertion I/O state
-FSInfoUnknown   = 874		;trusted marker or recursion guard
-FSInfoDirty     = 876
-MediaGeneration = 878
-MountGeneration = 882
-WriteFault      = 886
-DiscardBuffers  = 888
-ReadFailures    = 890
-CheckComplete   = 894
-ScanActive      = 896
+FSInfoUnknown		rs.w	1		;trusted marker or recursion guard
+FSInfoDirty		rs.w	1
+MediaGeneration		rs.l	1
+MountGeneration		rs.l	1
+WriteFault		rs.w	1
+DiscardBuffers		rs.w	1
+ReadFailures		rs.l	1
+CheckComplete		rs.w	1
+ScanActive		rs.w	1
 
-DirtyReady      = 898		;the dirty flag is in use on this mount
-DirtyEligible   = 900		;every copy of the dirty flag was clean at mount
-DirtyCycle      = 902
-DirtyIO         = 904
-RegStart	= 906		;start block given to RegisterPartition, in the
-				;row's blocks; UnregisterPartition passes it back
-WantedStart	= 910		;name component the units below belong to, or 0
-WantedCount	= 914		;its UTF-16 units
-WantedOff	= 916		;byte offset of each unit, -1 for a low surrogate
-WantedUp	= 1020		;each unit in upper case
-EscChar		= 1228		;.b escape character of names, 0 for none, Control n
+DirtyReady		rs.w	1		;the dirty flag is in use on this mount
+DirtyEligible		rs.w	1		;every copy of the dirty flag was clean at mount
+DirtyCycle		rs.w	1
+DirtyIO			rs.w	1
+RegStart		rs.l	1		;start block given to RegisterPartition, in the
+						;row's blocks; UnregisterPartition passes it back
+WantedStart		rs.l	1		;name component the units below belong to, or 0
+WantedCount		rs.w	1		;its UTF-16 units
+WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate
+WantedUp		rs.b	208		;each unit in upper case
+EscChar			rs.b	1		;escape character of names, 0 for none, Control n
+			rs.b	1		;unused
 
 ;total size
-VarsSizeof      = 1230
+VarsSizeof		rs.b	0
 
 ;*** Summary of parse_debug95.py, formats described there ***
 

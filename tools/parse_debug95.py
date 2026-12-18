@@ -6,7 +6,8 @@ file:
 
     debug95 CF0: RAM:cf0.dump
 
-This tool reads that file with the layout of src/fat95_vars.i:
+This tool reads that file with the layout of src/fat95_vars.i, whose rs
+fields it adds up as the assembler does:
 
     parse_debug95.py cf0.dump               summary
     parse_debug95.py --all cf0.dump         every field
@@ -74,6 +75,8 @@ SIZES = {"b": 1, "w": 2, "l": 4}
 END = "VarsSizeof"
 
 ASSIGN = re.compile(r"^(\w+)\s*=\s*([^;]*?)\s*(?:;(.*))?$")
+RSRESET = re.compile(r"^\s+rsreset\s*$")
+RS = re.compile(r"^(\w+)?\s+rs\.([bwl])\s+([^;]*?)\s*(?:;(.*))?$")
 SHOW = re.compile(r"^;@show\s+(\w+)\s+(\w+)\s+(.+?)\s*=\s*(.+)$")
 BIT = re.compile(r"^;\$([0-9a-fA-F]+)\s+(.*)$")
 ACCESS = re.compile(r"^\s+(?:\w+\.([bwl])|ZCLR([BWL]))\s+(.*)$")
@@ -154,6 +157,7 @@ class Layout:
     def _parse(self, lines):
         top = []  # (name, offset, explicit size, line, comment) in file order
         members = []
+        rs = None  # the rs counter, from rsreset on
         current = None  # field whose comment continues
         bits_of = None  # field name of an open ;<field> block
         bits = {}
@@ -188,16 +192,42 @@ class Layout:
                 if current:
                     current[4] += " " + s[1:].strip()
                 continue
+            if RSRESET.match(raw):
+                rs = 0
+                current = bits_of = None
+                continue
+            m = RS.match(raw)
+            if m:
+                bits_of = None
+                if rs is None:
+                    self.error(no, "rs field before rsreset")
+                    rs = 0
+                try:
+                    size = SIZES[m[2]] * evaluate(m[3], {})
+                except (KeyError, ValueError) as e:
+                    self.error(no, str(e))
+                    continue
+                name, comment = m[1], (m[4] or "").strip()
+                current = None
+                if name and (name in self.fields or any(t[0] == name for t in top + members)):
+                    self.error(no, "%s is defined twice" % name)
+                elif name == END:
+                    self.total = rs
+                elif name:
+                    current = [name, str(rs), size, no, comment]
+                    top.append(current)
+                rs += size
+                continue
             m = ASSIGN.match(raw)
             if not m:
-                self.error(no, "expected <name> = <offset>")
+                self.error(no, "expected <name> = <offset> or <name> rs.<size> <count>")
                 continue
             name, expr, comment = m[1], m[2], (m[3] or "").strip()
             bits_of = None
             if name in self.fields or any(t[0] == name for t in top + members):
                 self.error(no, "%s is defined twice" % name)
                 continue
-            size = re.match(r"^\.([bwl])\b", comment)
+            size = re.match(r"^\.([bwl])\b", comment) if rs is None else None
             entry = [name, expr, SIZES[size[1]] if size else None, no, comment]
             current = entry
             if name == END:
