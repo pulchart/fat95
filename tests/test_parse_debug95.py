@@ -17,6 +17,25 @@ sys.path.insert(0, str(ROOT / "tools"))
 import parse_debug95 as pd
 
 
+# releases before the rs layout: fields as <name> = <offset>, sizes in the comment
+OLD_LAYOUT = """DebugSize\t=   0
+DebugVersion\t=   4\t\t;.w
+ReadCmd\t\t=   8\t\t;.w
+WriteCmd\t=  10\t\t;.w
+TimeRequest\t=  12
+VarsSizeof\t=  16
+"""
+
+
+def old_layout_with(old, new):
+    """A layout in the format of older releases with one text replaced, in a temporary file."""
+    assert old in OLD_LAYOUT, old
+    with tempfile.TemporaryDirectory() as d:
+        path = Path(d) / "fat95_vars.i"
+        path.write_text(OLD_LAYOUT.replace(old, new))
+        return pd.Layout(path)
+
+
 def layout_with(old, new):
     """A layout from fat95_vars.i with one text replaced, in a temporary file."""
     text = pd.VARS.read_text()
@@ -55,17 +74,18 @@ class Layout(unittest.TestCase):
 
     def test_check_finds_an_overlap(self):
         """A field whose .l size runs into the next field fails the check."""
-        layout = layout_with("ReadCmd\t\t=  72", "ReadCmd\t\t=  72\t\t;.l\nReadX\t\t=  74")
+        self.assertEqual(old_layout_with("", "").errors, [])
+        layout = old_layout_with("ReadCmd\t\t=   8\t\t;.w", "ReadCmd\t\t=   8\t\t;.l")
         self.assertTrue(any("overlaps" in e for e in layout.errors), layout.errors)
 
     def test_check_finds_a_field_out_of_order(self):
         """An offset below the one of the field above fails the check."""
-        layout = layout_with("TimeRequest\t=  48", "TimeRequest\t=  38")
+        layout = old_layout_with("TimeRequest\t=  12", "TimeRequest\t=   6")
         self.assertTrue(any("does not come after" in e for e in layout.errors), layout.errors)
 
     def test_check_finds_a_wide_access(self):
         """A longword access to a word field fails the check unless the field comment lists .l too."""
-        layout = layout_with("ReadCmd\t\t=  72\t\t;.w .l,", "ReadCmd\t\t=  72\t\t;")
+        layout = layout_with("ReadCmd\t\t\trs.w\t1\t\t;.l,", "ReadCmd\t\t\trs.w\t1\t\t;")
         layout.check_source(ROOT / "src/fat95.s")
         self.assertTrue(any("access at ReadCmd" in e for e in layout.errors), layout.errors)
 
