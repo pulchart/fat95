@@ -163,6 +163,12 @@ class RawFatBridge(HandlerBridge):
                 if lock:
                     self.free_lock(lock)
 
+    def seek_raw(self, handle, offset, mode):
+        """ACTION_SEEK with any 32-bit offset, as a 68k program passes one; seek_handle refuses those outside a LONG."""
+        return self._answer(
+            self.launcher.send_seek_handle(self.state, handle, offset & 0xFFFFFFFF, mode), "seek"
+        )
+
     def shutdown_handler(self):
         if self.exited:
             return

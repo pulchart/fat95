@@ -97,7 +97,7 @@ FATBuffer		rs.l	1
 FATBufSize		rs.l	1		;in bytes and in..
 FATBNum			rs.l	1		;..blocks (per segment for FAT32)
 FATFlags		rs.l	1
-FATType			rs.w	1		;0 = FAT12, 1 = FAT16, -1 = FAT32, 2 = auto
+FATType			rs.w	1		;0 = FAT12, 1 = FAT16, -1 = FAT32, -2 = exFAT, 2 = auto
 PartClaimed		rs.w	1		;1 = our partition is mounted by another
 						;handler (access errors map to 202 "in use")
 FAT32List		rs.b	12		;embedded struct List
@@ -193,6 +193,12 @@ DirtyReady		rs.w	1		;the dirty flag is in use on this mount
 DirtyEligible		rs.w	1		;every copy of the dirty flag was clean at mount
 DirtyCycle		rs.w	1
 DirtyIO			rs.w	1
+ExBitmapClu		rs.l	1		;first cluster of the allocation bitmap
+ExBitmapLen		rs.l	1		;bitmap size in bytes
+ExUpcaseClu		rs.l	1		;first cluster of the up-case table
+ExUpcaseLen		rs.l	1		;up-case table size in bytes
+ClusterBlocks		rs.l	1		;blocks per cluster, BlocksPerCluster is a byte
+FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
 WantedStart		rs.l	1		;name component the units below belong to, or 0
