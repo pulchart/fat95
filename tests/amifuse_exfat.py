@@ -994,14 +994,14 @@ def case_relabel(driver):
 DOSTYPE_EXFAT = 0x45584600  # EXF\0
 
 
-def format_exfat(image, driver, name="FMTEXFAT"):
-    """Inhibit, format with DosType EXF\\0 and release the volume."""
+def format_exfat(image, driver, name="FMTEXFAT", dostype=DOSTYPE_EXFAT):
+    """Inhibit, format with DosType EXF\\0 (or dostype) and release the volume."""
     b = bridge(image, driver)
     try:
         b.launcher.send_inhibit(b.state, True)
         b._run_until_replies()
         _, bname = b.launcher.alloc_bstr(name, label="FormatVolName")
-        b.launcher.send_format(b.state, bname, DOSTYPE_EXFAT)
+        b.launcher.send_format(b.state, bname, dostype)
         reply = b._run_until_replies(max_iters=4000, cycles=2_000_000)[-1]
         assert reply[2] != 0, f"format failed: {reply[2:]}"
         b.launcher.send_inhibit(b.state, False)
@@ -1116,6 +1116,26 @@ def case_format(driver):
                     and v.upcase[0x430] == 0x410
                     and v.upcase[0x101] == 0x100
                 )
+
+
+def case_format_dostypes(driver):
+    """Every EXF\\<n> DosType formats exFAT, as the mountlist of a partition passes it, and FAT\\<n> formats FAT."""
+    for dostype, oem in (
+        (0x45584601, b"EXFAT   "),
+        (0x455846FF, b"EXFAT   "),
+        (0x46415401, b"FAT95   "),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "dt.img"
+            with image.open("wb") as f:
+                f.truncate(64 * 1024 * 1024)
+            b = format_exfat(image, driver, dostype=dostype)
+            b.shutdown_handler()
+            b.close()
+            assert image.read_bytes()[3:11] == oem, (hex(dostype), image.read_bytes()[3:11])
+            if oem == b"EXFAT   ":
+                ok, report = ex.fsck(image)
+                assert ok, report
 
 
 def case_write_4k_sectors(driver):
@@ -2111,6 +2131,7 @@ CASES = [
     case_relabel,
     case_unlabelled,
     case_format,
+    case_format_dostypes,
     case_write_4k_sectors,
     case_disk_full,
     case_attributes,

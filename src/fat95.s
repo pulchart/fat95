@@ -4413,7 +4413,9 @@ fd_t4:
 	tst.l	d0
 	beq.w	fmd_nomem
 
-	cmp.l	#"EXF"<<8,12(a5)	;DosType EXF\0 asks for exFAT,..
+	move.l	12(a5),d0
+	clr.b	d0
+	cmp.l	#"EXF"<<8,d0		;DosType EXF\<n> asks for exFAT,..
 	beq	fmd_exfat
 	cmp.w	#-2,FATType(a4)		;..and an exFAT volume stays one
 	bne	fmd_notex
