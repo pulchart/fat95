@@ -5,6 +5,7 @@ Status: handler-in-the-loop tier. Needs amifuse, exfatprogs and the built handle
 Run: python3 tests/amifuse_exfat.py"""
 
 import argparse
+import contextlib
 import os
 from pathlib import Path
 import sys
@@ -366,10 +367,15 @@ def case_create_delete(driver):
             okay(b.delete_object(0, longname))
             del want[longname]
             assert b.delete_object(0, "NewDir") == (0, 216)  # not empty
+            b.flush_volume()
+            info = b.get_disk_info()
         finally:
             b.shutdown_handler()
             b.close()
         check_tree(image, want)
+        with ex.ExFat(image) as v:
+            used = v.heap_offset + (v.cluster_count - v.free_clusters()) * v.spc
+        assert info["num_blocks_used"] == used, (info, used)
 
 
 def okay(result):
@@ -407,6 +413,98 @@ def case_write_across_4gib(driver):
             for name in ("chain.bin", "flat.bin"):
                 assert tree[name].size == start + len(extra), (name, tree[name].size)
                 assert v.read_file(tree[name], start, len(extra)) == extra, name
+
+
+CH = 256 * 1024  # write size: several clusters per request
+
+
+def case_write_ends_on_4gib(driver):
+    """Sequential writes that end exactly on 2^32 keep the chain: chained and contiguous."""
+    start = 4 * 1024**3 - 3 * CH
+    chunks = [payload(CH, 50 + i) for i in range(8)]
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "w4e.img"
+        with ex.mkfs(image, 9 * 1024**3, "W4E", cluster_kib=32) as v:
+            v.add_file("chain.bin", size=start, contiguous=False, spread=1)
+            v.add_file("flat.bin", size=start)
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            for name in ("chain.bin", "flat.bin"):
+                handle, lock = reopen(b, "/" + name)
+                seek(b, handle, 0, 1)  # end of file
+                for chunk in chunks:
+                    assert b.write_raw(handle, chunk) == len(chunk), name
+                done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name in ("chain.bin", "flat.bin"):
+                assert tree[name].size == start + 8 * CH, (name, tree[name].size)
+                assert v.read_file(tree[name], start, 8 * CH) == b"".join(chunks), name
+
+
+MEMF_CLEAR = 0x10000
+
+
+@contextlib.contextmanager
+def dirty_memory():
+    """Memory from AllocMem without MEMF_CLEAR holds garbage, as on a real machine."""
+    from amitools.vamos.lib.ExecLibrary import ExecLibrary
+
+    original = ExecLibrary.AllocMem
+
+    def alloc(self, ctx):
+        size, flags = ctx.cpu.r_reg(0), ctx.cpu.r_reg(1)
+        addr = original(self, ctx)
+        if addr and not flags & MEMF_CLEAR:
+            ctx.mem.clear_block(addr, (size + 3) & ~3, 0xA5)
+        return addr
+
+    ExecLibrary.AllocMem = alloc
+    try:
+        yield
+    finally:
+        ExecLibrary.AllocMem = original
+
+
+def case_new_lock_after_big_file(driver):
+    """A file written on dirty memory keeps its chain: the append state of a new lock starts clean."""
+    with dirty_memory(), tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "nl.img"
+        with ex.mkfs(image, 9 * 1024**3, "NL", cluster_kib=32) as v:
+            v.add_file("big.bin", size=4 * 1024**3 + 100000)
+        chunks = [payload(65536, 70 + i) for i in range(6)]
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            handle, lock = reopen(b, "/big.bin")
+            seek(b, handle, 0, 1)  # end of file
+            assert b.write_raw(handle, b"tail") == 4
+            done(b, handle, lock)
+            handle, lock = b.open_file("/new.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            for chunk in chunks:
+                assert b.write_raw(handle, chunk) == len(chunk)
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            entry = v.walk()["new.bin"]
+            assert entry.size == 6 * 65536, entry.size
+            assert v.read_file(entry, 0, entry.size) == b"".join(chunks)
 
 
 def packet64(b, kind, handle, high=0, low=0, mode=0):
@@ -475,6 +573,85 @@ def case_packets64(driver):
             assert entry.size == 2**32 + 200000, entry.size
             assert v.read_file(entry, 0, 35) == MARKS[0][1]
             assert v.read_file(entry, 2**32 - 100, 200)[:100] == MARKS[1][1][:100]
+
+
+BLK = 4096
+SPOTS = [
+    BLK,
+    2**32 - BLK,
+    2**32 - BLK // 2,
+    2**32,
+    2**32 + BLK,
+    BIG - BLK,
+]  # 4096 and 2^32 + 4096 must not alias
+
+
+def stamped(offset, size):
+    """Every 8 bytes hold their own file offset, so a wrapped read shows at once."""
+    import struct
+
+    return b"".join(struct.pack(">Q", offset + i) for i in range(0, size, 8))
+
+
+def seek64(b, handle, position):
+    r = packet64(b, 8001, handle, position >> 32, position & 0xFFFFFFFF, 0xFFFFFFFF)
+    assert r["res1"] == TRUE64 and r["res2"] == 0, (position, r)
+
+
+def case_stamped_offsets(driver):
+    """Blocks stamped with their offset around 2^32 survive an overwrite, a remount and the end of file."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "stamp.img"
+        with ex.mkfs(image, 9 * 1024**3, "STAMP", cluster_kib=64) as v:
+            v.add_file("chain.bin", size=BIG, contiguous=False, spread=1)
+            v.add_file("flat.bin", size=BIG)
+
+        def session(check):
+            b = bridge(image, driver)
+            run = b._run_until_replies
+            b._run_until_replies = lambda *args, **kw: run(
+                *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+            )
+            try:
+                for name in ("chain.bin", "flat.bin"):
+                    handle, lock = reopen(b, "/" + name)
+                    check(b, handle, name)
+                    done(b, handle, lock)
+            finally:
+                b.shutdown_handler()
+                b.close()
+
+        def write(b, handle, name):
+            for spot in SPOTS:
+                seek64(b, handle, spot)
+                assert b.write_raw(handle, stamped(spot, BLK)) == BLK, (name, spot)
+            for spot in SPOTS:
+                seek64(b, handle, spot)
+                assert b.read_handle(handle, BLK) == stamped(spot, BLK), (name, spot)
+
+        def reread(b, handle, name):
+            for spot in reversed(SPOTS):
+                seek64(b, handle, spot)
+                assert b.read_handle(handle, BLK) == stamped(spot, BLK), (name, spot)
+            seek64(b, handle, BIG - BLK // 2)
+            assert b.read_handle(handle, BLK) == stamped(BIG - BLK // 2, BLK // 2), (
+                name
+            )  # short read at the end
+            assert b.read_handle(handle, BLK) == b"", name
+
+        session(write)
+        session(reread)
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name in ("chain.bin", "flat.bin"):
+                assert tree[name].size == BIG, (name, tree[name].size)
+                for spot in SPOTS:
+                    assert v.read_file(tree[name], spot, BLK) == stamped(spot, BLK), (name, spot)
+                assert v.read_file(tree[name], 2**31, BLK) == bytes(BLK), (
+                    name
+                )  # nothing else was written
 
 
 def case_relabel(driver):
@@ -591,6 +768,155 @@ def case_format(driver):
                 )
 
 
+def case_write_4k_sectors(driver):
+    """Create, write and delete on a volume with 4096-byte sectors."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "w4k.img"
+        with ex.mkfs(image, 256 * 1024 * 1024, "W4K", cluster_kib=16, sector=4096) as v:
+            v.add_file("old.bin", payload(50000, 61), contiguous=False)
+        want = {"old.bin": payload(50000, 61)}
+        b = bridge(image, driver)
+        try:
+            b.put("/new.bin", payload(70000, 62))
+            want["new.bin"] = payload(70000, 62)
+            b.free_lock(okay(b.create_dir(0, "sub")))
+            want["sub"] = None
+            for i in range(40):
+                b.put(f"/sub/f{i}.txt", f"4k {i}".encode())
+                want[f"sub/f{i}.txt"] = f"4k {i}".encode()
+            okay(b.delete_object(0, "old.bin"))
+            del want["old.bin"]
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def case_disk_full(driver):
+    """A full volume reports disk full, keeps its files and works again after a delete."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "full.img"
+        with ex.mkfs(image, 8 * 1024 * 1024, "FULL") as v:
+            v.add_file("keep.bin", payload(30000, 71))
+            free = v.free_clusters() * v.cluster_size
+        want = {"keep.bin": payload(30000, 71)}
+        b = bridge(image, driver)
+        try:
+            opened = b.open_file("/fill.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            handle, lock = opened
+            written = 0
+            chunk = payload(65536, 72)
+            while True:
+                count = b.write_raw(handle, chunk)
+                written += count
+                if count < len(chunk):
+                    break
+            assert b.last_reply[3] == 221, b.last_reply  # disk full
+            assert free - 65536 <= written <= free, (written, free)
+            done(b, handle, lock)
+            want["fill.bin"] = (chunk * (written // len(chunk) + 1))[:written]
+            okay(b.delete_object(0, "keep.bin"))
+            del want["keep.bin"]
+            b.put("/after.bin", payload(20000, 73))
+            want["after.bin"] = payload(20000, 73)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def case_attributes(driver):
+    """Protection bits and dates reach the directory entry."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "attr.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "ATTR") as v:
+            v.add_file("A.TXT", b"attributes")
+        b = bridge(image, driver)
+        try:
+            _, name = b._alloc_bstr("A.TXT")
+            b.launcher.send_packet(
+                b.state, 21, [0, 0, name, 5]
+            )  # ACTION_SET_PROTECT: no write, no delete
+            reply = b._run_until_replies()[-1]
+            assert reply[2] != 0, reply
+            stamp = b.vh.alloc.alloc_memory(12, label="stamp")
+            for offset, value in (
+                (0, 17000),
+                (4, 60 * 13 + 7),
+                (8, 50 * 21),
+            ):  # days, minutes, ticks
+                b.mem.w32(stamp.addr + offset, value)
+            b.launcher.send_packet(b.state, 34, [0, 0, name, stamp.addr])  # ACTION_SET_DATE
+            reply = b._run_until_replies()[-1]
+            assert reply[2] != 0, reply
+            assert b.stat_path("/A.TXT")["protection"] & 5 == 5
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            entry = v.walk()["A.TXT"]
+            assert entry.attrs & 1, entry.attrs
+            assert entry.mtime >> 16 > 0 and entry.mtime & 0xFFFF == (
+                13 << 11 | 7 << 5 | 21 // 2
+            ), hex(entry.mtime)
+
+
+def case_contiguous_dir(driver):
+    """A multi-cluster contiguous directory grows: the FAT chain appears and the size is rewritten."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "cdir.img"
+        want = {"big": None}
+        with ex.mkfs(image, 64 * 1024 * 1024, "CDIR") as v:
+            v.mkdir("big", clusters=2, contiguous=True)
+            for i in range(30):
+                v.add_file(f"big/pre{i:02}.txt", f"p{i}".encode())
+                want[f"big/pre{i:02}.txt"] = f"p{i}".encode()
+        b = bridge(image, driver)
+        try:
+            assert len(listing(b, "/big")) == 30
+            for i in range(120):
+                b.put(f"/big/add{i:03}-a-name-of-some-length.txt", f"a{i}".encode())
+                want[f"big/add{i:03}-a-name-of-some-length.txt"] = f"a{i}".encode()
+            assert len(listing(b, "/big")) == 150
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+        with ex.ExFat(image) as v:
+            assert v.walk()["big"].size > 2 * v.cluster_size
+
+
+def case_rename_dir(driver):
+    """A directory with content is renamed and moved."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "rn.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "RENAME") as v:
+            v.mkdir("src")
+            v.add_file("src/one.txt", b"one")
+            v.mkdir("src/inner")
+            v.add_file("src/inner/two.txt", b"two" * 5000, contiguous=False)
+            v.mkdir("dst")
+        b = bridge(image, driver)
+        try:
+            okay(b.rename_object(0, "src", 0, "renamed-source-directory"))
+            okay(b.rename_object(0, "renamed-source-directory", 0, "dst/moved"))
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(
+            image,
+            {
+                "dst": None,
+                "dst/moved": None,
+                "dst/moved/one.txt": b"one",
+                "dst/moved/inner": None,
+                "dst/moved/inner/two.txt": b"two" * 5000,
+            },
+        )
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -602,10 +928,18 @@ CASES = [
     case_rewrite_contiguous,
     case_create_delete,
     case_write_across_4gib,
+    case_write_ends_on_4gib,
+    case_new_lock_after_big_file,
     case_packets64,
+    case_stamped_offsets,
     case_relabel,
     case_unlabelled,
     case_format,
+    case_write_4k_sectors,
+    case_disk_full,
+    case_attributes,
+    case_contiguous_dir,
+    case_rename_dir,
 ]
 
 
@@ -613,9 +947,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--driver", type=Path, default=ROOT / "dist/l/68020/fat95")
     args = ap.parse_args()
-    for case in CASES:
-        case(args.driver)
-        print(f"{case.__name__}: ok")
+    with dirty_memory():
+        for case in CASES:
+            case(args.driver)
+            print(f"{case.__name__}: ok")
 
 
 if __name__ == "__main__":
