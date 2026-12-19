@@ -8,6 +8,8 @@ from pathlib import Path
 import fatnames
 import yaml
 
+BIG = 4 * 1024 * 1024 * 1024 + 65536  # just past 4 GiB; {big_blocks} in the steps is BIG / 512
+
 
 def volume_line(lines, dev):
     """Info lists a device as "FA0 " (3.2) or "FA0:" (3.1, AROS)."""
@@ -19,12 +21,16 @@ def mounted(r):
     return "read/write" in volume_line(r.text("info0.txt").splitlines(), r.dev).lower()
 
 
+def smoke(r):
+    return ("smoke: seeks, SetFileSize, rename, delete", "PASS: smoke" in r.text("smoke.txt"))
+
+
 def fat(r, fs):
     """Mounted, the payload read back, smoke passed, a written file read back and on the image."""
     return [
         ("%s mounted read/write" % fs, mounted(r)),
         ("payload read back", r.got() == r.payload),
-        ("smoke: seeks, SetFileSize, rename, delete", "PASS: smoke" in r.text("smoke.txt")),
+        smoke(r),
         ("written file reads back", r.back() == r.up),
         ("written file on the image", r.image_file("up.bin") == r.up),
     ]
@@ -43,6 +49,34 @@ def nodisk(r, fs):
             "back and uninhibited: mounted again",
             mounted_type not in (None, "ffffffff") and steps.get("back") == mounted_type,
         ),
+    ]
+
+
+def exfat(r, fs):
+    """Mounted, smoke passed, a written file reads back, fsck.exfat finds the volume clean."""
+    return [
+        ("%s mounted read/write" % fs, mounted(r)),
+        smoke(r),
+        ("written file reads back", r.back() == r.up),
+        ("fsck.exfat finds the volume clean", r.fsck_exfat()),
+    ]
+
+
+def exfat_big(r, fs):
+    """A file just past 4 GiB written with dd and duplicated with Copy: listed
+    size, sizes and file ends on the image, fsck.exfat clean."""
+    return [
+        ("%s mounted read/write" % fs, mounted(r)),
+        # AmigaOS without 64-bit examine lists 4294967295, the 32-bit clamp
+        (
+            "big.bin listed with %d or the 32-bit clamp" % BIG,
+            any(str(n) in r.text("listbig.txt") for n in (BIG, 0xFFFFFFFF)),
+        ),
+        ("fsck.exfat finds the volume clean", r.fsck_exfat()),
+        ("big.bin size on the image", r.exfat_size("big.bin") == BIG),
+        ("big.bin ends with the dd pattern", r.exfat_tail("big.bin") == b"\xaa" * 65536),
+        ("Copy made big2.bin of the full size", r.exfat_size("big2.bin") == BIG),
+        ("big2.bin ends with the same pattern", r.exfat_tail("big2.bin") == b"\xaa" * 65536),
     ]
 
 
@@ -252,6 +286,8 @@ def installer(r, fs):
 CHECKS = {
     "installer": installer,
     "fat": fat,
+    "exfat": exfat,
+    "exfat_big": exfat_big,
     "stress": stress,
     "names": names,
     "names_pct": names_pct,
@@ -276,7 +312,7 @@ def load(path):
             if "{lang}" in fragments[f]
             else fragments[f]
             for f in s["steps"]
-        )
+        ).replace("{big_blocks}", str(BIG // 512))
         for key, value in s.get("stress", {}).items():
             steps = steps.replace("{st_%s}" % key, str(value))
         sc["steps"] = steps

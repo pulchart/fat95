@@ -3,8 +3,9 @@
 # fragments: AmigaDOS steps a scenario lists by name; they run from
 # S:Startup-Sequence. {dev} is the fat95 device, {wait} the mount wait from the
 # config, {copy} the command that moves files between OUT: and the volume,
-# {device} and {unit} the disk the mountlist names, {st_*} the stress sizes of
-# the scenario. A fragment with {lang} repeats for every language file.
+# {device} and {unit} the disk the mountlist names, {big_blocks} the 512-byte
+# blocks of a file just past 4 GiB, {st_*} the stress sizes of the scenario.
+# A fragment with {lang} repeats for every language file.
 #
 # scenarios:
 #   doc      one line for --list and the report
@@ -51,6 +52,12 @@ fragments:
   write: |  # fat95 flushes lazily
     {copy} OUT:up.bin {dev}up.bin
     {copy} {dev}up.bin OUT:back0.bin
+    Wait 5
+  big: |  # 512-byte blocks: another BS makes dd ask on the console before it starts
+    dd FILL:170 {dev}big.bin COUNT {big_blocks} >OUT:dd.txt
+    Wait 5
+    List {dev}big.bin >OUT:listbig.txt
+    Copy {dev}big.bin {dev}big2.bin >OUT:copy.txt
     Wait 5
 
   names: |  # the long names of fatnames.py: listed, typed (lower case too), copied, renamed, deleted, created
@@ -181,12 +188,33 @@ scenarios:
     layout: {fs: fat32, table: 0x0c, sectors: 131072}
     steps: [mount, snap, read, smoke, write]
     checks: fat
+  disk_exfat:
+    doc: disk, MBR, exFAT partition
+    medium: ide
+    layout: {fs: exfat, table: 0x07, sectors: 131072}
+    steps: [mount, snap, smoke, write]
+    checks: exfat
   sf_fat32:
     doc: disk without a partition table, FAT32 from block 0
     medium: ide
     layout: {fs: fat32, table: none, sectors: 131072}
     steps: [mount, snap, read, smoke, write]
     checks: fat
+  sf_exfat:
+    doc: disk without a partition table, exFAT from block 0
+    medium: ide
+    layout: {fs: exfat, table: none, sectors: 131072}
+    steps: [mount, snap, smoke, write]
+    checks: exfat
+  sf_exfat_big:
+    doc: "disk without a partition table, exFAT: a file just past 4 GiB written with dd and copied"
+    medium: ide
+    os: ["3.2.3-a1200", "3.2.3-a600", aros, apolloos]
+    layout: {fs: exfat, table: none, sectors: 20971520}
+    steps: [mount, snap, big]
+    checks: exfat_big
+    limit: 5400
+    fast: true
   names:
     doc: "long names outside the code page as ^ escapes: listed, typed, copied, renamed, deleted and created"
     medium: ide
@@ -235,6 +263,12 @@ scenarios:
     layout: {fs: fat32, table: rdb, sectors: 131072}
     steps: [rdbmount, snap, read, smoke, write]
     checks: fat
+  rdb_exfat:
+    doc: disk with an RDB that carries fat95 and an exFAT partition, mounted by the OS
+    medium: ide
+    layout: {fs: exfat, table: rdb, sectors: 131072}
+    steps: [rdbmount, snap, smoke, write]
+    checks: exfat
   stress_fat12:
     doc: "FileSystemStressTest on a PC 720K floppy, FAT12: two writers, large files, volume filled"
     medium: floppy
