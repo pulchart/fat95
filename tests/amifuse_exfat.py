@@ -1206,6 +1206,230 @@ def case_examine64(driver):
         assert ok, report
 
 
+def protect(b, name, bits):
+    """ACTION_SET_PROTECT on a name in the root."""
+    _, bname = b._alloc_bstr(name)
+    b.launcher.send_packet(b.state, 21, [0, 0, bname, bits])
+    reply = b._run_until_replies()[-1]
+    assert reply[2] != 0, reply
+
+
+def raw_file(v, entry, size):
+    """The first size bytes on disk, ValidDataLength ignored."""
+    from dataclasses import replace
+
+    return v.read_file(replace(entry, valid=entry.size), 0, size)
+
+
+def case_valid_zero(driver):
+    """A file with ValidDataLength 0 below its DataLength shows the DataLength and reads as zeros."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vz.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VZERO") as v:
+            cs = v.cluster_size
+            size = cs * 3 + 100
+            v.add_file("ZERO.BIN", payload(size, 81), valid=0)
+        b = bridge(image, driver)
+        try:
+            assert b.stat_path("/ZERO.BIN")["size"] == size, b.stat_path("/ZERO.BIN")
+            assert b.read_file("/ZERO.BIN", size, 0) == bytes(size)
+            assert b.read_file("/ZERO.BIN", 300, cs - 100) == bytes(300)
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+
+def case_valid_middle(driver):
+    """ValidDataLength inside a cluster of a fragmented file: data before it, zeros behind it, for whole-cluster and partial reads."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vm.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VMID") as v:
+            cs = v.cluster_size
+            size, valid = cs * 4 + 300, cs + 700
+            data = payload(size, 82)
+            v.add_file("MID.BIN", data, contiguous=False, valid=valid)
+        want = data[:valid] + bytes(size - valid)
+        b = bridge(image, driver)
+        try:
+            assert b.stat_path("/MID.BIN")["size"] == size, b.stat_path("/MID.BIN")
+            assert b.read_file("/MID.BIN", size, 0) == want
+            assert b.read_file("/MID.BIN", 1000, valid - 500) == want[valid - 500 : valid + 500]
+            assert b.read_file("/MID.BIN", 100, valid - 100) == data[valid - 100 : valid]
+            assert b.read_file("/MID.BIN", cs * 2, cs * 2) == bytes(cs * 2)
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+
+def case_valid_metadata(driver):
+    """Rename, Protect and SetDate on files with ValidDataLength below DataLength keep both lengths and every cluster."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vmeta.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VMETA") as v:
+            cs = v.cluster_size
+            size, valid = cs * 3 + 100, cs + 50
+            v.add_file("META.BIN", payload(size, 83), valid=valid)
+            v.add_file("FRAG.BIN", payload(size, 84), contiguous=False, valid=valid)
+            free = v.free_clusters()
+        b = bridge(image, driver)
+        try:
+            okay(b.rename_object(0, "META.BIN", 0, "renamed meta file.bin"))
+            protect(b, "FRAG.BIN", 5)
+            stamp = b.vh.alloc.alloc_memory(12, label="stamp")
+            for offset, value in ((0, 17000), (4, 600), (8, 0)):
+                b.mem.w32(stamp.addr + offset, value)
+            _, name = b._alloc_bstr("FRAG.BIN")
+            b.launcher.send_packet(b.state, 34, [0, 0, name, stamp.addr])  # ACTION_SET_DATE
+            assert b._run_until_replies()[-1][2] != 0
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name in ("renamed meta file.bin", "FRAG.BIN"):
+                assert (tree[name].size, tree[name].valid) == (size, valid), (name, tree[name])
+            assert tree["FRAG.BIN"].attrs & 1, tree["FRAG.BIN"].attrs
+            assert v.free_clusters() == free, (v.free_clusters(), free)
+
+
+def case_valid_delete(driver):
+    """Deleting contiguous and fragmented files with ValidDataLength below DataLength frees all their clusters."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vdel.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VDEL") as v:
+            cs = v.cluster_size
+            free = v.free_clusters()
+            size = cs * 4 + 10
+            v.add_file("CONT0.BIN", payload(size, 85), valid=0)
+            v.add_file("CONTM.BIN", payload(size, 86), valid=cs + 10)
+            v.add_file("FRAG.BIN", payload(size, 87), contiguous=False, valid=cs + 10)
+            v.add_file("KEEP.BIN", payload(cs, 88))
+            kept = v.free_clusters()
+        b = bridge(image, driver)
+        try:
+            for name in ("CONT0.BIN", "CONTM.BIN", "FRAG.BIN"):
+                okay(b.delete_object(0, name))
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"KEEP.BIN": payload(cs, 88)})
+        with ex.ExFat(image) as v:
+            assert v.free_clusters() == free - 1, (v.free_clusters(), free, kept)
+
+
+def case_valid_write_gap(driver):
+    """Writes behind ValidDataLength zero the gap on disk and move ValidDataLength; a remount reads the same and fsck.exfat accepts it."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vgap.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VGAP") as v:
+            cs = v.cluster_size
+            size, valid = cs * 3 + 100, cs + 50
+            v.add_file("APP.BIN", payload(size, 89), valid=valid)
+            v.add_file("MID.BIN", payload(size, 90), contiguous=False, valid=valid)
+            v.add_file("LONG.BIN", payload(cs * 40, 97), valid=100)  # a gap of several fill buffers
+        extra, patch, inner = payload(5000, 91), payload(200, 92), payload(20, 93)
+        where = cs * 2 + 10
+        want = {
+            "APP.BIN": payload(size, 89)[:valid] + bytes(size - valid) + extra,
+            "MID.BIN": bytearray(payload(size, 90)[:valid] + bytes(size - valid)),
+            "LONG.BIN": payload(cs * 40, 97)[:100] + bytes(cs * 40 - 100) + extra,
+        }
+        want["MID.BIN"][where : where + 200] = patch
+        want["MID.BIN"][10:30] = inner
+        want["MID.BIN"] = bytes(want["MID.BIN"])
+        valids = {"APP.BIN": size + 5000, "MID.BIN": where + 200, "LONG.BIN": cs * 40 + 5000}
+        b = bridge(image, driver)
+        try:
+            for name in ("APP.BIN", "LONG.BIN"):
+                handle, lock = reopen(b, "/" + name)
+                seek(b, handle, 0, 1)  # OFFSET_END
+                assert b.write_raw(handle, extra) == 5000, name
+                done(b, handle, lock)
+            handle, lock = reopen(b, "/MID.BIN")
+            assert b.write_handle_at(handle, where, patch) == (200, 0)
+            assert b.write_handle_at(handle, 10, inner) == (20, 0)
+            done(b, handle, lock)
+            for name, data in want.items():
+                assert b.read_file("/" + name, len(data) + 10, 0) == data, name
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name, data in want.items():
+                assert (tree[name].size, tree[name].valid) == (len(data), valids[name]), (
+                    name,
+                    tree[name],
+                )
+                assert raw_file(v, tree[name], valids[name]) == data[: valids[name]], name
+                assert v.read_file(tree[name]) == data, name
+        b = bridge(image, driver)
+        try:
+            for name, data in want.items():
+                assert b.read_file("/" + name, len(data) + 10, 0) == data, name
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+
+def case_valid_set_size(driver):
+    """SetFileSize cuts ValidDataLength with the size and keeps it when the file grows; the grown part reads as zeros."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vsize.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VSIZE") as v:
+            cs = v.cluster_size
+            size, valid = cs * 3 + 100, cs + 50
+            data = payload(size, 94)
+            v.add_file("SIZE.BIN", data, valid=valid)
+        b = bridge(image, driver)
+        try:
+            handle, lock = reopen(b, "/SIZE.BIN")
+            assert b.set_handle_size(handle, cs * 2) == cs * 2
+            assert b.read_handle_at(handle, 0, cs * 2) == data[:valid] + bytes(cs * 2 - valid)
+            assert b.set_handle_size(handle, cs) == cs
+            assert b.set_handle_size(handle, cs * 2 + 10) == cs * 2 + 10
+            assert b.read_handle_at(handle, 0, cs * 3) == data[:cs] + bytes(cs + 10)
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            entry = v.walk()["SIZE.BIN"]
+            assert (entry.size, entry.valid) == (cs * 2 + 10, cs), entry
+            assert v.read_file(entry) == data[:cs] + bytes(cs + 10)
+
+
+def case_valid_clamp(driver):
+    """ValidDataLength above DataLength is clamped: the file shows and reads its DataLength only, and Protect writes the clamped value."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vclamp.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VCLAMP") as v:
+            cs = v.cluster_size
+            data, other = payload(1000, 95), payload(cs * 3, 96)
+            v.add_file("BAD.BIN", data, valid=cs * 3)
+            v.add_file("OTHER.BIN", other)
+            tree = v.walk()
+            assert tree["OTHER.BIN"].first == tree["BAD.BIN"].first + 1, tree
+        b = bridge(image, driver)
+        try:
+            assert b.stat_path("/BAD.BIN")["size"] == 1000, b.stat_path("/BAD.BIN")
+            assert b.read_file("/BAD.BIN", cs * 3, 0) == data
+            protect(b, "BAD.BIN", 0)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"BAD.BIN": data, "OTHER.BIN": other})
+        with ex.ExFat(image) as v:
+            entry = v.walk()["BAD.BIN"]
+            assert (entry.size, entry.valid) == (1000, 1000), entry
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -1237,6 +1461,13 @@ CASES = [
     case_percent_names,
     case_long_name_hidden,
     case_examine64,
+    case_valid_zero,
+    case_valid_middle,
+    case_valid_metadata,
+    case_valid_delete,
+    case_valid_write_gap,
+    case_valid_set_size,
+    case_valid_clamp,
 ]
 
 

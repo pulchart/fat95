@@ -774,6 +774,8 @@ XMSDE_SizeHi	= XMSDE_unused	;exFAT: high longword of the file size,
 						;replaces unused, ExtNum and FNCheck
 XMSDE_FNLength		rs.b	1		;long name as both BStr and CStr
 XMSDE_FullName		rs.b	8*13+3		;room for 8 extensions
+XMSDE_VDL		rs.l	1		;exFAT: valid data length, low longword..
+XMSDE_VDLHi		rs.l	1		;..and high longword
 XMSDE_Sizeof		rs.b	0
 
 ;MSDE_Name[0] special values
@@ -8655,6 +8657,9 @@ xlo_n2:
 xlo_ncopy:
 	move.l	(a0)+,(a1)+		;..make ExtMSDirEntry
 	dbf	d0,xlo_ncopy
+	move.l	12(a5),a0
+	move.l	XMSDE_VDL(a0),XL_MSDE+XMSDE_VDL(a2)
+	move.l	XMSDE_VDLHi(a0),XL_MSDE+XMSDE_VDLHi(a2)
 
 	move.l	VolumeNode(a4),a0
 	move.l	a0,XL_Volume(a2)
@@ -9128,6 +9133,8 @@ lex_clear:
 	move.l	d0,(a0)+
 	dbf	d1,lex_clear
 	clr.l	XMSDE_SizeHi(a2)
+	clr.l	XMSDE_VDL(a2)
+	clr.l	XMSDE_VDLHi(a2)
 	clr.l	XMSDE_ExtKey(a2)
 	clr.w	XMSDE_ExtOffset(a2)
 	move.l	LOB_NAME(a5),a0
@@ -9596,10 +9603,9 @@ ExWriteStd:
 	moveq.l	#3,d0			;..without FAT chain
 ews_s1:
 	move.b	d0,1(a2)
-	move.l	MSDE_FSize(a3),d0
+	bsr	ExValidLen
 	WriteLE_L 8,a2,d0		;ValidDataLength
-	move.l	XMSDE_SizeHi(a3),d0
-	WriteLE_L 12,a2,d0
+	WriteLE_L 12,a2,d1
 	move.l	MSDE_FSize(a3),d0
 	WriteLE_L 24,a2,d0		;DataLength
 	move.l	XMSDE_SizeHi(a3),d0
@@ -9660,6 +9666,18 @@ ews_byte:
 	WriteLE_W 2,a2,d0
 ews_end:
 	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+
+; a3 <- &ExtMSDirEntry; d0/d1 -> valid data length low/high, a dir's size
+
+ExValidLen:
+	move.l	XMSDE_VDL(a3),d0
+	move.l	XMSDE_VDLHi(a3),d1
+	btst	#4,MSDE_Flags(a3)
+	beq	evl_end
+	move.l	MSDE_FSize(a3),d0
+	move.l	XMSDE_SizeHi(a3),d1
+evl_end:
 	rts
 
 ;--- up-case mapping ---------------------------------------
@@ -10044,10 +10062,9 @@ exw_clear:
 exw_s1:
 	move.b	d0,1(a0)
 	move.b	d4,3(a0)		;name length
-	move.l	MSDE_FSize(a3),d0
-	WriteLE_L 8,a0,d0
-	move.l	XMSDE_SizeHi(a3),d0
-	WriteLE_L 12,a0,d0
+	bsr	ExValidLen
+	WriteLE_L 8,a0,d0		;ValidDataLength
+	WriteLE_L 12,a0,d1
 	move.l	MSDE_FSize(a3),d0
 	WriteLE_L 24,a0,d0
 	move.l	XMSDE_SizeHi(a3),d0
@@ -10636,7 +10653,7 @@ rxms_xread:
 	subq.w	#1,d0
 	bmi	rxms_normal		;invalid index
 
-	cmp.b	#(XMSDE_Sizeof-XMSDE_FullName)/13,d0
+	cmp.b	#(XMSDE_VDL-XMSDE_FullName)/13,d0
 	bcc.s	rxms_xnext		;Name too long for struct ExtMSDirEntry
 
 	mulu.w	#13*2,d0
@@ -10702,7 +10719,7 @@ rxms_conv:
 	moveq.l	#0,d5
 	move.b	XMSDE_ExtNum(a3),d5
 	mulu.w	#13,d5			;units to go
-	cmp.w	#(XMSDE_Sizeof-XMSDE_FullName)/13*13,d5
+	cmp.w	#(XMSDE_VDL-XMSDE_FullName)/13*13,d5
 	bhi.s	rxcv_none		;some entries were skipped
 	lea	RXU_BUF(a5),a0
 	lea	XMSDE_FullName(a3),a1
@@ -11535,7 +11552,8 @@ uu_p6:
 ; Builds the ExtMSDirEntry of the next file or directory entry set;
 ; volume labels come back as flag $08 entries, everything else is
 ; skipped. XMSDE_Key/Offset locate the primary entry (type $85),
-; XMSDE_SizeHi is the high longword of the size. MSDE_unused1 = 1 marks
+; XMSDE_SizeHi is the high longword of the size (DataLength), XMSDE_VDL
+; and XMSDE_VDLHi hold the ValidDataLength. MSDE_unused1 = 1 marks
 ; a contiguous object without FAT chain. The short name is blank.
 ; Names too long for the structure make the object invisible.
 
@@ -11717,16 +11735,25 @@ rxe_f1:
 	ReadLE_W 54,a2,d0
 	move.w	d0,MSDE_1H(a3)
 
-	moveq.l	#40,d1			;ValidDataLength of a file,..
+	ReadLE_L 60,a2,d5,d1		;DataLength is the size
+	ReadLE_L 56,a2,d4,d1
+	move.l	d5,XMSDE_SizeHi(a3)
+	move.l	d4,MSDE_FSize(a3)
 	btst	#4,MSDE_Flags(a3)
-	beq	rxe_f2
-	moveq.l	#56,d1			;..DataLength of a directory
-rxe_f2:
-	lea	(a2,d1.w),a0
-	ReadLE_L 4,a0,d0,d1		;high longword
-	move.l	d0,XMSDE_SizeHi(a3)
-	ReadLE_L 0,a0,d0,d1
-	move.l	d0,MSDE_FSize(a3)
+	bne	rxe_vset		;a dir is valid up to its size
+	ReadLE_L 44,a2,d6,d1		;ValidDataLength
+	ReadLE_L 40,a2,d0,d1
+	cmp.l	d5,d6
+	bhi	rxe_vset		;beyond the size: clamp
+	bcs	rxe_vlow
+	cmp.l	d4,d0
+	bhi	rxe_vset
+rxe_vlow:
+	move.l	d0,d4
+	move.l	d6,d5
+rxe_vset:
+	move.l	d4,XMSDE_VDL(a3)
+	move.l	d5,XMSDE_VDLHi(a3)
 
 	moveq.l	#1,d0
 rxe_end:
@@ -14897,9 +14924,17 @@ ReadFromFile:
 	move.w	#218,ErrorNum(a4)	;or not
 	moveq.l	#-1,d0
 rff_end:
+	cmp.w	#-2,FATType(a4)
+	beq	rff_exend
+rff_return:
 	movem.l	(sp)+,d2-d6/a2-a3
 	unlk	a5
 	rts
+rff_exend:
+	tst.l	d0
+	ble	rff_return
+	bsr	ExReadTail		;zeros beyond the valid data
+	bra	rff_return
 
 rff_ready:
 	move.l	d6,d0
@@ -15082,6 +15117,52 @@ rff_eend:
 	movem.l	(sp)+,d2-d4/a2-a3
 	bra.w	rff_ereturn
 
+;--- exFAT: data at or beyond the valid data length reads as zeros ---
+; a2 <- &FileHandleExtension, positioned behind the data
+; a3 <- end of the data in the caller's buffer
+; d0 <- bytes read (> 0), kept
+
+ExReadTail:
+	movem.l	d0/d2-d3,-(sp)
+	move.l	XFH_XLock(a2),a0
+	move.l	XFH_CurrentPos(a2),d1
+	move.l	XFH_PosHi(a2),d2
+	move.l	XL_MSDE+XMSDE_VDLHi(a0),d3
+	sub.l	XL_MSDE+XMSDE_VDL(a0),d1
+	subx.l	d3,d2			;end - valid data length
+	bmi	ert_end			;all valid
+	tst.l	d2
+	bne	ert_zero		;all beyond
+	cmp.l	d0,d1
+	bcc	ert_zero
+	move.l	d1,d0			;the part beyond
+	beq	ert_end
+ert_zero:
+	move.l	a3,a1
+	move.l	a1,d1
+	btst	#0,d1
+	beq	ert_even
+	clr.b	-(a1)
+	subq.l	#1,d0
+ert_even:
+	move.l	d0,d1
+	lsr.l	#2,d1
+	beq	ert_bytes
+ert_long:
+	clr.l	-(a1)
+	subq.l	#1,d1
+	bne	ert_long
+ert_bytes:
+	and.w	#3,d0
+	beq	ert_end
+ert_byte:
+	clr.b	-(a1)
+	subq.w	#1,d0
+	bne	ert_byte
+ert_end:
+	movem.l	(sp)+,d0/d2-d3
+	rts
+
 ;--- test direct transfer support --------------------------
 ; d0 <- &RAM
 ; d1 <- Byte offset off Cluster begin
@@ -15218,14 +15299,21 @@ wtf_end:
 	rts
 
 wtf_start:
+	cmp.w	#-2,FATType(a4)
+	bne	wtf_start32
+	bsr	ExFillGap		;zeros up to the write position
+	tst.l	d0
+	beq	wtf_end
+	move.l	XFH_XLock(a2),a0
 	move.l	XL_FileChain(a0),d7
 	move.l	XFH_CurrentPos(a2),d5
 	move.l	d5,WTF_POS(a5)
-	cmp.w	#-2,FATType(a4)
-	bne	wtf_start32
 	bsr	ExWtfStart
 	bra	wtf_3
 wtf_start32:
+	move.l	XL_FileChain(a0),d7
+	move.l	XFH_CurrentPos(a2),d5
+	move.l	d5,WTF_POS(a5)
 	move.l	d5,d0
 	add.l	d4,d0			;new Position
 	cmp.l	WTF_FSIZE(a5),d0
@@ -15443,6 +15531,16 @@ wtf_ready:				;all done!!!
 	cmp.w	#-2,FATType(a4)
 	bne	wtf_r32
 	move.l	WTF_POSHI(a5),d2
+	cmp.l	XL_MSDE+XMSDE_VDLHi(a0),d2
+	bcs	wtf_rx_pos		;below the valid data length
+	bhi	wtf_rx_vdl
+	cmp.l	XL_MSDE+XMSDE_VDL(a0),d1
+	bcs	wtf_rx_pos
+wtf_rx_vdl:
+	move.l	d1,XL_MSDE+XMSDE_VDL(a0) ;valid data grows
+	move.l	d2,XL_MSDE+XMSDE_VDLHi(a0)
+	move.l	XL_Parent(a0),a1
+	or.w	#$8000,XL_Flags(a1)
 	cmp.l	XL_MSDE+XMSDE_SizeHi(a0),d2
 	bcs	wtf_rx_pos		;below the size
 	bhi	wtf_rx_size
@@ -15451,8 +15549,6 @@ wtf_ready:				;all done!!!
 wtf_rx_size:
 	move.l	d1,XL_MSDE+MSDE_FSize(a0) ;file has been enlarged
 	move.l	d2,XL_MSDE+XMSDE_SizeHi(a0)
-	move.l	XL_Parent(a0),a1
-	or.w	#$8000,XL_Flags(a1)
 wtf_rx_pos:
 	move.l	d1,XFH_CurrentPos(a2)
 	move.l	d2,XFH_PosHi(a2)
@@ -15558,6 +15654,119 @@ wsx_pseudo:
 	add.l	XFH_CurrentPos(a2),d0
 	move.l	d0,WTF_FSIZE(a5)
 	movem.l	(sp)+,d2-d3
+	rts
+
+;--- exFAT: zeros from the valid data length up to the position ----
+; a2 <- &FileHandleExtension; d0 -> FALSE on failure (ErrorNum set).
+; The handle keeps its position; a failure restores handle and lock.
+
+EFG_CHUNK	= 65536
+EFG_POS		= -4			;saved handle and lock state
+EFG_POSHI	= -8
+EFG_CLUSTER	= -12
+EFG_FILEPOS	= -16
+EFG_FILEPOSHI	= -20
+EFG_FILECHAIN	= -24
+EFG_VDL		= -28
+EFG_VDLHI	= -32
+
+ExFillGap:
+	move.l	XFH_XLock(a2),a0
+	move.l	XFH_PosHi(a2),d0
+	cmp.l	XL_MSDE+XMSDE_VDLHi(a0),d0
+	bhi	efg_gap
+	bcs	efg_none		;inside the valid data
+	move.l	XFH_CurrentPos(a2),d0
+	cmp.l	XL_MSDE+XMSDE_VDL(a0),d0
+	bhi	efg_gap
+efg_none:
+	moveq.l	#TRUE,d0
+	rts
+efg_gap:
+	link.w	a5,#EFG_VDLHI
+	movem.l	d2-d5/a3,-(sp)
+	move.l	XFH_CurrentPos(a2),d2
+	move.l	XFH_PosHi(a2),d3
+	move.l	XL_MSDE+XMSDE_VDLHi(a0),d0
+	sub.l	XL_MSDE+XMSDE_VDL(a0),d2
+	subx.l	d0,d3			;gap = position - valid data length
+	move.l	XFH_CurrentPos(a2),EFG_POS(a5)
+	move.l	XFH_PosHi(a2),EFG_POSHI(a5)
+	move.l	XFH_Cluster(a2),EFG_CLUSTER(a5)
+	move.l	XL_FilePos(a0),EFG_FILEPOS(a5)
+	move.l	XL_FilePosHi(a0),EFG_FILEPOSHI(a5)
+	move.l	XL_FileChain(a0),EFG_FILECHAIN(a5)
+	move.l	XL_MSDE+XMSDE_VDL(a0),EFG_VDL(a5)
+	move.l	XL_MSDE+XMSDE_VDLHi(a0),EFG_VDLHI(a5)
+	move.l	#EFG_CHUNK,d4
+efg_alloc:
+	move.l	d4,d0
+	move.l	BufMemType(a4),d1
+	or.l	#MEMF_CLEAR,d1
+	CALLEXEC AllocMem
+	move.l	d0,a3
+	tst.l	d0
+	bne	efg_seek
+	lsr.l	#1,d4			;try a smaller buffer
+	cmp.l	#512,d4
+	bcc	efg_alloc
+	move.w	#103,ErrorNum(a4)
+	bra	efg_fail
+efg_seek:
+	move.l	XFH_XLock(a2),a0
+	pea	-1.w			;OFFSET_BEGINNING
+	move.l	XL_MSDE+XMSDE_VDL(a0),-(sp)
+	move.l	XL_MSDE+XMSDE_VDLHi(a0),-(sp)
+	move.l	a2,-(sp)
+	bsr	SeekFilePos64		;to the valid data length
+	add.w	#16,sp
+	tst.l	d1
+	bmi	efg_back
+efg_loop:
+	move.l	d4,d5
+	tst.l	d3
+	bne	efg_write
+	cmp.l	d2,d5
+	bls	efg_write
+	move.l	d2,d5			;last part
+efg_write:
+	move.l	d5,-(sp)
+	move.l	a3,-(sp)
+	move.l	a2,-(sp)
+	bsr	WriteToFile
+	add.w	#12,sp
+	cmp.l	d0,d5
+	bne	efg_back		;write error
+	moveq.l	#0,d0
+	sub.l	d5,d2
+	subx.l	d0,d3
+	move.l	d2,d0
+	or.l	d3,d0
+	bne	efg_loop
+	moveq.l	#TRUE,d5
+	bra	efg_free
+efg_back:
+	move.l	XFH_XLock(a2),a0	;restore the saved state, no I/O
+	move.l	EFG_POS(a5),XFH_CurrentPos(a2)
+	move.l	EFG_POSHI(a5),XFH_PosHi(a2)
+	move.l	EFG_CLUSTER(a5),XFH_Cluster(a2)
+	move.l	EFG_FILEPOS(a5),XL_FilePos(a0)
+	move.l	EFG_FILEPOSHI(a5),XL_FilePosHi(a0)
+	move.l	EFG_FILECHAIN(a5),XL_FileChain(a0)
+	move.l	EFG_VDL(a5),XL_MSDE+XMSDE_VDL(a0)
+	move.l	EFG_VDLHI(a5),XL_MSDE+XMSDE_VDLHi(a0)
+	moveq.l	#FALSE,d5
+efg_free:
+	move.l	a3,a1
+	move.l	d4,d0
+	CALLEXEC FreeMem
+	move.l	d5,d0
+	bra	efg_end
+efg_fail:
+	moveq.l	#FALSE,d0
+efg_end:
+	movem.l	(sp)+,d2-d5/a3
+	unlk	a5
 	rts
 
 ; d0 -> -1 if the rest of the write reaches or passes the end of the file
@@ -16123,10 +16332,18 @@ sx_dnext:
 	bne	sx_dloop
 sx_ok:
 	move.w	#1,XFH_Changed(a2)
-	move.l	SX_NEWLO(a5),XL_MSDE+MSDE_FSize(a3)
-	move.l	SX_NEWHI(a5),XL_MSDE+XMSDE_SizeHi(a3)
 	move.l	SX_NEWLO(a5),d0
 	move.l	SX_NEWHI(a5),d1
+	move.l	d0,XL_MSDE+MSDE_FSize(a3)
+	move.l	d1,XL_MSDE+XMSDE_SizeHi(a3)
+	cmp.l	XL_MSDE+XMSDE_VDLHi(a3),d1
+	bhi	sx_end			;valid data stays
+	bcs	sx_vcut
+	cmp.l	XL_MSDE+XMSDE_VDL(a3),d0
+	bcc	sx_end
+sx_vcut:
+	move.l	d0,XL_MSDE+XMSDE_VDL(a3) ;cut the valid data as well
+	move.l	d1,XL_MSDE+XMSDE_VDLHi(a3)
 sx_end:
 	movem.l	(sp)+,d2-d7/a2-a3
 	unlk	a5
@@ -16430,6 +16647,8 @@ fo_2:
 	cmp.w	#-2,FATType(a4)
 	bne	fo_3
 	clr.l	XL_MSDE+XMSDE_SizeHi(a2)	;overlaps ExtNum on FAT
+	clr.l	XL_MSDE+XMSDE_VDL(a2)
+	clr.l	XL_MSDE+XMSDE_VDLHi(a2)
 	clr.b	XL_MSDE+MSDE_unused1(a2)	;no run left to be contiguous
 fo_3:
 	pea	1.w
@@ -17944,21 +18163,26 @@ rob_copyback:
 	move.b	(a0)+,(a1)+		;copy new values: standard name,..
 
 	move.l	XL_MSDE+XMSDE_SizeHi(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_VDLHi(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_VDL(a2),-(sp)
 	move.l	XL_FilePosHi(a2),-(sp)
 	lea	XL_Key(a3),a0
 	lea	XL_Key(a2),a1
-	move.w	#XL_Sizeof-XL_Key,d0	;128 does not fit moveq
+	move.w	#XL_Sizeof-XL_Key,d0	;too large for moveq
 rob_cbloop:
 	move.l	(a0)+,(a1)+		;..position pointer, full name
 	subq.w	#4,d0
 	bgt.s	rob_cbloop
-	move.l	(sp)+,d0
-	move.l	(sp)+,d1
 	cmp.w	#-2,FATType(a4)
 	bne	rob_nohi
-	move.l	d0,XL_FilePosHi(a2)	;the file keeps its size and position
-	move.l	d1,XL_MSDE+XMSDE_SizeHi(a2)
+	move.l	(sp)+,XL_FilePosHi(a2)	;the file keeps its size, position..
+	move.l	(sp)+,XL_MSDE+XMSDE_VDL(a2) ;..and valid data length
+	move.l	(sp)+,XL_MSDE+XMSDE_VDLHi(a2)
+	move.l	(sp)+,XL_MSDE+XMSDE_SizeHi(a2)
+	bra	rob_hi
 rob_nohi:
+	add.w	#16,sp
+rob_hi:
 
 	move.l	XL_Parent(a2),d0
 	cmp.l	XL_Parent(a3),d0

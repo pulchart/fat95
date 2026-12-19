@@ -265,6 +265,7 @@ Failed FAT access stops mutation and reports failure to file operations.
 | `test_allocation_rejects_media_change_before_marking_new_cluster` | A generation change after lookup prevents marking and restores the free count. |
 | `test_failed_predecessor_write_reports_failure_after_allocating_cluster` | A failed predecessor-window reload reports failure; the allocated cluster stays counted. |
 | `test_entry_write_failure_latches_and_replaces_stale_disk_full` | A refused mutation invalidates scan success and replaces stale disk-full status. |
+| `test_failed_exfat_gap_fill_restores_the_handle_without_io` | A failed zero fill in front of an exFAT write puts handle, append pointer and valid data length back and keeps the write error. |
 
 #### `test_name_escapes.py`
 
