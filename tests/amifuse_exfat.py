@@ -507,6 +507,61 @@ def case_new_lock_after_big_file(driver):
             assert v.read_file(entry, 0, entry.size) == b"".join(chunks)
 
 
+def bitmap_image(image, layout):
+    """Image of 4 KiB clusters filled as layout says: ('use', n) in a file, ('free', n) left free, ('fill', n) all but n; returns the free clusters and the blocks in use."""
+    with ex.mkfs(image, 64 * 1024 * 1024, "BMAP", cluster_kib=4) as v:
+        holes = []
+        for i, (kind, n) in enumerate(layout):
+            if kind == "use":
+                v.add_file(f"F{i}.bin", size=n * v.cluster_size)
+            elif kind == "free":
+                holes += v.allocate(n)
+            else:
+                v.add_file(f"F{i}.bin", size=(v.free_clusters() - n) * v.cluster_size)
+        for cluster in holes:
+            v.bit_set(cluster, False)
+        free = [c for c in range(2, v.cluster_count + 2) if not v.bit_get(c)]
+        return free, v.heap_offset + (v.cluster_count - len(free)) * v.spc
+
+
+def check_bitmap(driver, layout, clusters):
+    """The handler counts the free clusters and a new file takes the first free ones in order."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "bm.img"
+        free, used = bitmap_image(image, layout)
+        data = payload(clusters * 4096, 80)
+        b = bridge(image, driver)
+        try:
+            assert b.get_disk_info()["num_blocks_used"] == used
+            handle, lock = b.open_file("/new.bin", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            for i in range(0, len(data), 65536):
+                piece = data[i : i + 65536]
+                assert b.write_raw(handle, piece) == len(piece)
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            entry = v.walk()["new.bin"]
+            assert entry.size == len(data), entry.size
+            assert v.chain(entry.first, entry.size, entry.contiguous) == free[:clusters]
+            assert v.read_file(entry, 0, entry.size) == data
+
+
+def case_bitmap_gaps(driver):
+    """Free runs between long used runs, not aligned to bytes or longwords, are counted and allocated in order."""
+    check_bitmap(
+        driver, [("use", 21), ("free", 3), ("use", 300), ("free", 1), ("use", 37), ("free", 70)], 34
+    )
+
+
+def case_bitmap_nearly_full(driver):
+    """A volume with free clusters only at both ends is counted and allocated in order."""
+    check_bitmap(driver, [("free", 2), ("fill", 5)], 7)
+
+
 def packet64(b, kind, handle, high=0, low=0, mode=0):
     """Send an OS4 64-bit packet (8001-8004) and decode the answer."""
     launcher = b.launcher
@@ -930,6 +985,8 @@ CASES = [
     case_write_across_4gib,
     case_write_ends_on_4gib,
     case_new_lock_after_big_file,
+    case_bitmap_gaps,
+    case_bitmap_nearly_full,
     case_packets64,
     case_stamped_offsets,
     case_relabel,
