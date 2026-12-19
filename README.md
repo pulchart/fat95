@@ -228,25 +228,27 @@ Surfaces = 1
 
 **Choosing which partition to mount**
 
-There are two ways to tell fat95 which FAT partition a mount should use. Both work, and you can use them at the same time on one system. Each mountlist picks its way by its **DosType** value, so use whichever you like.
+There are two ways to tell fat95 which partition a mount should use. Both work, and you can use them at the same time on one system. Each mountlist picks its way by its **DosType** value, so use whichever you like.
 
-*Option A: DosType byte (`FAT\<n>`)*
+*Option A: DosType byte (`FAT\<n>` or `EXF\<n>`)*
 
 The partition selector is the last byte of the DosType. The device name can be anything you like.
 
-| DosType | Hex Value | Description |
-|---------|-----------|-------------|
-| FAT\0 | 0x46415400 | Floppies only |
-| FAT\1 | 0x46415401 | Partition 0: first MBR primary or GPT entry |
-| FAT\2 | 0x46415402 | Partition 1 |
-| FAT\3 | 0x46415403 | Partition 2 |
-| FAT\4 | 0x46415404 | Partition 3: last MBR primary |
-| FAT\5 | 0x46415405 | Partition 4: first MBR logical drive |
-| FAT\6 | 0x46415406 | Partition 5, etc. |
+| Partition | FAT DosType | exFAT DosType | Description |
+|-----------|-------------|---------------|-------------|
+| none | `FAT\0` (0x46415400) | `EXF\0` (0x45584600) | Floppies only |
+| 0 | `FAT\1` (0x46415401) | `EXF\1` (0x45584601) | First MBR primary or GPT entry |
+| 1 | `FAT\2` (0x46415402) | `EXF\2` (0x45584602) | |
+| 2 | `FAT\3` (0x46415403) | `EXF\3` (0x45584603) | |
+| 3 | `FAT\4` (0x46415404) | `EXF\4` (0x45584604) | Last MBR primary |
+| 4 | `FAT\5` (0x46415405) | `EXF\5` (0x45584605) | First MBR logical drive |
+| 5 | `FAT\6` (0x46415406) | `EXF\6` (0x45584606) | etc. |
+
+Both DosTypes mount FAT and exFAT volumes. They differ only in what Format writes, see [exFAT](#exfat).
 
 *Option B: device name suffix*
 
-Use DosType `0x464154FF` for **every** FAT mount, and the number at the end of the device name picks the partition. The number is 0-based, like `DF0:` and `HD0:`:
+Use DosType `0x464154FF` (`FAT\$ff`), or `0x455846FF` (`EXF\$ff`) for a drive Format should make exFAT, for **every** mount, and the number at the end of the device name picks the partition. The number is 0-based, like `DF0:` and `HD0:`:
 
 | Device name | DosType | Mounts |
 |-------------|---------|--------|
@@ -268,7 +270,7 @@ The partition number is its place in the partition table, as `lsptres` shows in 
 
 The whole trailing digit run is read as one decimal number. To mount several partitions from one card, copy the mountlist to `CF0`, `CF1`, `CF4`. The DosType stays the same; only the leading device name differs.
 
-Because every FAT mount uses the same DosType (`0x464154FF`), fat95 needs only one entry in `FileSystem.resource`, no matter how many partitions you mount. With the DosType-byte way each distinct `FAT\<n>` you use needs its own `FileSystem.resource` entry (and when fat95 is ROM-resident it registers `FAT\0`..`FAT\12`, one entry each, at boot). One entry instead of many means a little less memory and a shorter resource list. You can see the entries with the [`lsfsres`](docs/lsfsres.md) tool.
+Because every FAT mount uses the same DosType (`0x464154FF`), fat95 needs only one entry in `FileSystem.resource`, no matter how many partitions you mount. With the DosType-byte way each distinct `FAT\<n>` you use needs its own `FileSystem.resource` entry (and when fat95 is ROM-resident it registers `FAT\0`..`FAT\12` and `EXF\0`..`EXF\12`, one entry each, plus `FAT\$ff` and `EXF\$ff`, at boot). One entry instead of many means a little less memory and a shorter resource list. You can see the entries with the [`lsfsres`](docs/lsfsres.md) tool.
 
 *Floppies and other unpartitioned media* behave identically under both schemes: the whole disk is mounted as one FAT volume and the partition selector is ignored (the physical drive is chosen by `Unit=`). A floppy mountlist using either DosType mounts the same way.
 

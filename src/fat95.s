@@ -3500,24 +3500,36 @@ IDStr:
 ; a6 <- &ExecBase
 ;
 ; Register FAT\0..FAT\FAT_MAX_REG_VARIANT in FileSystem.resource so
-; entries with any partition-selector DOS type match the ROM handler.
-; d4 survives bsr to RegisterFS (not in its save list).
+; entries with any partition-selector DOS type match the ROM handler,
+; then EXF\0..EXF\FAT_MAX_REG_VARIANT, each type with its $ff entry.
+; d4 and d5 survive bsr to RegisterFS (not in its save list).
 
 InitCode:
+	movem.l	d4-d5,-(sp)
+	move.l	#"FAT"<<8,d5		;FAT\<n> first, then EXF\<n>
+ic_type:
 	moveq.l	#0,d4			;variant counter (FAT\<d4>)
 ic_loop:
 	; "FAT" is read as three packed ASCII bytes (big-endian):
 	;   'F'=$46, 'A'=$41, 'T'=$54  ->  $00464154
 	; Shifting left 8 bits parks them in the top three bytes:
 	;   "FAT"<<8  ->  $46415400  (DOS type FAT\0, low byte = selector)
-	move.l	#"FAT"<<8,d0
+	move.l	d5,d0
 	or.b	d4,d0			;d0 = FAT\<d4> ($46415400 | d4)
 	bsr	RegisterFS		;d0 -> SegList or 0
 	addq.b	#1,d4
 	cmp.b	#FAT_MAX_REG_VARIANT,d4
 	bls.s	ic_loop
-	move.l	#DEVICE_DOSTYPE_MARKER,d0	;..plus one entry for the device-name scheme
+	move.l	d5,d0
+	st	d0			;..plus one entry for the device-name scheme
 	bsr	RegisterFS
+	cmp.l	#"EXF"<<8,d5
+	beq.s	ic_end
+
+	move.l	#"EXF"<<8,d5
+	bra.s	ic_type
+ic_end:
+	movem.l	(sp)+,d4-d5
 	rts				;last call's SegList/0 is the Resident return
 
 ;--- resolve the partition selector ------------------------

@@ -383,7 +383,7 @@ Partition selection from DosType bytes and device-name suffixes.
 
 | test | what it guards |
 |---|---|
-| `test_init_registers_fat0_to_fat12_and_the_device_scheme` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF. |
+| `test_init_registers_fat_and_exf_with_the_device_schemes` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF; EXF\0..EXF\12 and 0x455846FF follow. |
 
 #### `test_serialize.py`
 
