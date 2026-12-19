@@ -169,6 +169,10 @@ class RawFatBridge(HandlerBridge):
             self.launcher.send_seek_handle(self.state, handle, offset & 0xFFFFFFFF, mode), "seek"
         )
 
+    def write_raw(self, handle, data):
+        """ACTION_WRITE packets alone; write_handle first measures the file with 32-bit seeks, which do not reach past 4 GiB."""
+        return self._write_packets(handle, data)[0]
+
     def shutdown_handler(self):
         if self.exited:
             return
