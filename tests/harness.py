@@ -10,6 +10,7 @@ Status: library, imported by every suite. No disk device is ever opened.
 
 import contextlib
 import re
+from typing import ClassVar
 
 from amitools.binfmt.Relocate import Relocate
 from amitools.vamos.machine import Machine
@@ -153,9 +154,17 @@ class Handler:
             self.m.cleanup()
             self.m = None
 
+    # The handler reads these two from longword copies.
+    WIDE: ClassVar[dict[str, str]] = {
+        "FATStartBlock": "FATStartL",
+        "BlocksPerCluster": "ClusterBlocks",
+    }
+
     def set(self, name, value, size=4):
         """Write a global by its name from src/fat95.s, size in bytes."""
         getattr(self.mem, f"w{size * 8}")(GLOBALS + C[name], value)
+        if self.WIDE.get(name) in C:
+            self.mem.w32(GLOBALS + C[self.WIDE[name]], value)
 
     def set_if(self, name, value, size=4):
         """Set a global only if this build defines it (design-specific)."""

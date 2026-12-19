@@ -28,6 +28,7 @@ Scratch-register clear loops: GetDefVolName and ExamineAll must zero the record 
 |---|---|
 | `test_default_name_clear_loop_preserves_surrounding_bytes` | GetDefVolName clears only up to the longword-rounded end of the record it fills, so the byte past that end keeps its previous value. |
 | `test_exall_clears_each_entry_for_short_and_full_records` | ExamineAll zeroes every field of each record it emits, for short and full record types alike, and never writes past the buffer the caller gave it. |
+| `test_exall_protection_on_exfat_matches_fat` | ExamineAll gives an exFAT directory and an exFAT file of 4 Gbyte or more the protection bits of their attributes, as on FAT. |
 
 #### `test_contracts.py`
 
@@ -138,6 +139,21 @@ The smallest complete test in the suite, kept as the worked example.
 |---|---|
 | `test_ms_date_renders_a_packed_date` | MSDate2Str writes a packed FAT date as DD.MM.YYYY and leaves a1 past it. |
 
+#### `test_exfat_upcase.py`
+
+exFAT up-case table: loaded into memory at mount, names hash and compare through it.
+
+| test | what it guards |
+|---|---|
+| `test_every_unit_folds_through_the_table_in_memory` | After ExLoadUpper every unit maps as the table says, from 512 too, without reading the disk; registers are kept. |
+| `test_runs_and_skipped_units_map_as_the_table_says` | Runs of every unit and of every second unit, single units and the units a run skips map exactly as the table says. |
+| `test_unmount_frees_what_the_mount_allocated` | ExFreeUpper gives back the block ExLoadUpper allocated, with its size, once. |
+| `test_without_memory_the_rules_fold` | When the table does not fit in memory none is kept and the built-in rules fold. |
+| `test_an_unreadable_table_is_not_kept` | A read error on the table leaves no table in memory. |
+| `test_both_valid_endings_are_taken` | A table may end in an FFFF run up to the last unit or with the literal mapping FFFF of unit FFFF; both are kept and fold. |
+| `test_malformed_tables_are_not_used` | An empty, odd, cut, overlong or overshooting table, a wrong TableChecksum or other ASCII mappings leave no table: the built-in rules fold. |
+| `test_exfat_names_compare_through_the_table_and_fat_names_through_the_rules` | On exFAT two names are the same exactly when the volume's table folds them alike; FAT keeps the built-in rules. |
+
 #### `test_format.py`
 
 FormatDisk's layout and zero writes: the FAT32 cluster table and the large requests.
@@ -153,11 +169,13 @@ FormatDisk's layout and zero writes: the FAT32 cluster table and the large reque
 | `test_buffer_smaller_than_maxtransfer` | With a buffer smaller than MaxTransfer each request takes the whole buffer. |
 | `test_without_buffer` | Without memory for the zero buffer each block is its own request, as before. |
 | `test_nothing_to_do` | A count of 0 writes nothing. |
+| `test_exfat_without_buffer` | fx_zero without a zero buffer clears the block in a2 first, so each block it writes is zero. |
 
 | test | what it guards |
 |---|---|
 | `test_floppy_takes_what_it_needs` | A 720K floppy, data from block 14 on, gets a 7 KiB buffer and frees as much. |
 | `test_large_volume_takes_128k` | A FAT32 volume with the data far out gets the full 128 KiB. |
+| `test_no_limit_takes_128k` | FormatExFat names no limit (-1) and gets the full 128 KiB. |
 | `test_without_memory` | Without memory the block count stays 0 and nothing is freed. |
 
 #### `test_helpers.py`
@@ -256,6 +274,7 @@ Failed FAT access stops mutation and reports failure to file operations.
 | `test_allocation_rejects_media_change_before_marking_new_cluster` | A generation change after lookup prevents marking and restores the free count. |
 | `test_failed_predecessor_write_reports_failure_after_allocating_cluster` | A failed predecessor-window reload reports failure; the allocated cluster stays counted. |
 | `test_entry_write_failure_latches_and_replaces_stale_disk_full` | A refused mutation invalidates scan success and replaces stale disk-full status. |
+| `test_failed_exfat_gap_fill_restores_the_handle_without_io` | A failed zero fill in front of an exFAT write puts handle, append pointer and valid data length back and keeps the write error. |
 
 #### `test_name_escapes.py`
 
@@ -294,6 +313,7 @@ Long names: characters outside the code page as escapes such as ^880 (written he
 | test | what it guards |
 |---|---|
 | `test_control_sets_the_escape_character` | n or +n takes the next character when it is one of % ! $ @ ^ `, keeps the old one otherwise; -n takes none and turns escapes off; other options around it still apply. |
+| `test_control_e_switches_exfat` | +e turns exFAT on, -e turns it off, and neither touches the escape character. |
 
 | test | what it guards |
 |---|---|
@@ -351,13 +371,19 @@ Partition selection from DosType bytes and device-name suffixes.
 
 | test | what it guards |
 |---|---|
-| `test_fat_type_names` | FATType 0/1/-1 name FAT12/FAT16/FAT32, an undecided 2 none. |
+| `test_fat_type_names` | FATType 0/1/-1/-2 name FAT12/FAT16/FAT32/exFAT, an undecided 2 none. |
 | `test_registered_row_gets_the_name` | SetPartitionFs gets the registered start, the name and the node. |
 | `test_older_library_is_not_called` | A ptable.library without the LVO is left alone. |
 
 | test | what it guards |
 |---|---|
-| `test_init_registers_fat0_to_fat12_and_the_device_scheme` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF. |
+| `test_new_entry_holds_this_code` | Without an entry for the DosType RegisterFS adds one with this version and code. |
+| `test_older_entry_points_at_this_code` | An entry of an older fat95 gets this code, version, flags and name, the old segment stays loaded. |
+| `test_same_or_newer_entry_keeps_its_code` | An entry of the same version or a newer one keeps its segment, version and name. |
+
+| test | what it guards |
+|---|---|
+| `test_init_registers_fat_and_exf_with_the_device_schemes` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF; EXF\0..EXF\12 and 0x455846FF follow. |
 
 #### `test_serialize.py`
 
@@ -390,6 +416,7 @@ Not collected by `unittest`; each one is run on its own.
 |---|---|---|
 | `amifuse_bench.py` | handler-in-the-loop tier | CPU cycles and device requests per file operation, the built handler against a baseline release, on emulated 68000 and 68020. |
 | `amifuse_bridge.py` | library for the handler-in-the-loop tier | Raw-FAT adapter between AmiFUSE's HandlerBridge and the fat95 handler, with the observer that records what reaches the device. Patches nothing on disk; the changes are made to the imported objects at runtime. |
+| `amifuse_exfat.py` | handler-in-the-loop tier | exFAT images mounted by the built handler: volume name, directory listings, sizes and file contents are compared with the Python oracle in exfat_image.py. |
 | `amifuse_fat_names.py` | handler-in-the-loop tier | FAT long names with characters outside the code page: the built handler shows them as escapes (written here with %, run with Control n% and with the default ^ swapped in, and _ under Control -n) and lists, opens, edits, creates, renames and deletes the right file or directory on FAT12, FAT16 and FAT32; a Python parser and fsck.fat read the result back. |
 | `amifuse_format.py` | handler-in-the-loop tier | ACTION_FORMAT on FAT12, FAT16 and FAT32 images: fsck.fat accepts the result and the boot sectors carry the boot code stub. |
 | `amifuse_full_dir.py` | handler-in-the-loop tier | A new object in a directory whose last slot holds a locked entry: open for writing, open for update, CreateDir and Rename create it on FAT12, FAT16 and FAT32 and leave the last entry alone, also when a free slot moves that entry, when the new group starts a new cluster and in a full FAT12/16 root; renaming that last entry keeps its data. fsck.fat and a Python parser read the result back. |
@@ -402,6 +429,7 @@ Not collected by `unittest`; each one is run on its own.
 | `amifuse_summary.py` | CI helper for the handler-in-the-loop tier | Turn the output of make test-amifuse into a markdown summary: what each suite checks, what each case and scenario means, and its result. |
 | `audit_extenddir_check.py` | gated | Regression check: the '..' entry of a new directory names its parent, so the parent cluster survives MakeIntRef. |
 | `audit_ptable_check.py` | gated | Regression check: the ptable wrappers act on d0, not on the condition codes exec.library's OpenLibrary happens to leave on the ROM-bootstrap retry. Each routine is driven with both flag polarities for both outcomes; the result must depend only on the returned base. |
+| `exfat_image.py` | library for the handler-in-the-loop tier | exFAT fixtures and the independent oracle: images start from mkfs.exfat, a pure-Python writer adds files and directories (contiguous, fragmented, long names, sparse files above 4 GiB), and a pure-Python reader lists and verifies the result. Images are unpartitioned regular files; never pass a device path. |
 | `harness.py` | library | Run assembled handler routines with mocked device and Exec calls. |
 | `lsfsres_paging.py` | gated | lsfsres lists FileSystem.resource, so it walks the list under Forbid and prints from a copy; the pause between screenfuls must not reach the shell with the console left in RAW mode, and must not happen at all when either stream is redirected. Real assembled code from src/lsfsres.s, mocked dos.library and exec. |
 
@@ -415,15 +443,20 @@ Run by `make test-integration` from `integration/scenarios.yaml`; [integration/R
 | `floppy_nodisk` | integration | 3.2.3-a1200, 3.1-a1200, 3.2.3-a600, 3.1-a600 | PC 720K floppy taken out before the inhibit, as sagasd.device does with a card |
 | `disk_fat16` | integration | all | disk, MBR, FAT16 partition |
 | `disk_fat32` | integration | all | disk, MBR, FAT32 partition |
+| `disk_exfat` | integration | all | disk, MBR, exFAT partition |
 | `sf_fat32` | integration | all | disk without a partition table, FAT32 from block 0 |
+| `sf_exfat` | integration | all | disk without a partition table, exFAT from block 0 |
+| `sf_exfat_big` | integration | 3.2.3-a1200, 3.2.3-a600, aros, apolloos | disk without a partition table, exFAT: a file just past 4 GiB written with dd and copied |
 | `names` | integration | all | long names outside the code page as ^ escapes: listed, typed, copied, renamed, deleted and created |
 | `install95` | integration | all | install95 writes and reads back every language, reports its errors, and a czech handler lists and creates czech names |
 | `names_pct` | integration | all | Control +n%: long names outside the code page as % escapes, ^ a plain character |
 | `names_off` | integration | all | Control -n: characters outside the code page as _, ^ a plain character |
 | `installer` | integration | 3.2.3-a1200, 3.2.3-a600 | the Installer scripts of the archive in NOVICE: Language keeps another fat95 version, Install puts this one in place |
 | `rdb_fat32` | integration | all | disk with an RDB that carries fat95 and a FAT32 partition, mounted by the OS |
+| `rdb_exfat` | integration | all | disk with an RDB that carries fat95 and an exFAT partition, mounted by the OS |
 | `stress_fat12` | integration | 3.2.3-a1200, 3.1-a1200, 3.2.3-a600, 3.1-a600 | FileSystemStressTest on a PC 720K floppy, FAT12: two writers, large files, volume filled |
 | `stress_fat16` | integration | all | FileSystemStressTest on an MBR FAT16 partition: two writers, large files, volume filled |
 | `stress_fat32` | integration | all | FileSystemStressTest on an MBR FAT32 partition, 512-byte clusters: two writers, large files, volume filled |
+| `stress_exfat` | integration | all | FileSystemStressTest on an MBR exFAT partition: two writers, large files, volume filled |
 
 <!-- TESTS:END -->

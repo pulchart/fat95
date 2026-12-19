@@ -6,6 +6,7 @@ import contextlib
 import os
 import time
 from pathlib import Path
+from amifuse import bootstrap
 from amifuse.emu_thread import route_methods_through_emu
 from amifuse.fuse_fs import HandlerBridge
 from amifuse.rdb_inspect import ADFInfo
@@ -24,18 +25,43 @@ def _observed_io(self, ctx, request):
 
 ScsiDevice.BeginIO = _observed_io
 
+_startup_control = None
+_original_adf_env = bootstrap.BootstrapAllocator._read_adf_env
+
+
+def _adf_env_with_control(self):
+    """The DosEnvec with de_Control, a BSTR the handler reads at startup."""
+    de, blk, rd, part = _original_adf_env(self)
+    if _startup_control:
+        text = _startup_control.encode()
+        mem = self.alloc.alloc_memory(len(text) + 2, label="control")
+        self.mem.w_block(mem.addr, bytes([len(text)]) + text + b"\0")
+        de.control = mem.addr >> 2
+        de.size = 19  # up to de_BootBlocks, so the handler reads de_Control
+    return de, blk, rd, part
+
+
+bootstrap.BootstrapAllocator._read_adf_env = _adf_env_with_control
+
 
 class RawFatBridge(HandlerBridge):
     def __init__(self, image, driver, **kwargs):
         self.expect_managed = kwargs.pop("expect_managed", False)
         control = kwargs.pop("control", None)
-        volume = inspect_image(image)
+        global _startup_control
+        _startup_control = kwargs.pop("startup", None)  # Control of the mountlist
+        volume = kwargs.pop("volume", None) or inspect_image(image)
         sectors = volume.total_sectors
         heads, spt = (2, 9 if sectors == 1440 else 18) if sectors in (1440, 2880) else (1, 1)
+        dostype = kwargs.pop("dostype", 0x46415400)
         geometry = ADFInfo(
-            0x46415400, sectors == 2880, sectors // (heads * spt), heads, spt, 512, sectors
+            dostype, sectors == 2880, sectors // (heads * spt), heads, spt, 512, sectors
         )
-        super().__init__(Path(image), Path(driver), read_only=False, adf_info=geometry, **kwargs)
+        image, driver = Path(image), Path(driver)
+        try:
+            super().__init__(image, driver, read_only=False, adf_info=geometry, **kwargs)
+        finally:
+            _startup_control = None
         self.last_reply = None
         self.exited = False
         self.initial_stack_size = self.state.stack.get_size()
@@ -162,6 +188,16 @@ class RawFatBridge(HandlerBridge):
             finally:
                 if lock:
                     self.free_lock(lock)
+
+    def seek_raw(self, handle, offset, mode):
+        """ACTION_SEEK with any 32-bit offset, as a 68k program passes one; seek_handle refuses those outside a LONG."""
+        return self._answer(
+            self.launcher.send_seek_handle(self.state, handle, offset & 0xFFFFFFFF, mode), "seek"
+        )
+
+    def write_raw(self, handle, data):
+        """ACTION_WRITE packets alone; write_handle first measures the file with 32-bit seeks, which do not reach past 4 GiB."""
+        return self._write_packets(handle, data)[0]
 
     def shutdown_handler(self):
         if self.exited:

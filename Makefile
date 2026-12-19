@@ -5,14 +5,14 @@
 
 # Release version: YYYYMMDD package date + optional in-progress suffix
 # (-dev, -rc1, ...). Empty suffix for a final release.
-RELEASE_DATE = 20261218
-VERSION_SUFFIX =
+RELEASE_DATE = 20261219
+VERSION_SUFFIX = -dev
 
 # fat95 filesystem handler version
-FAT95_MAJOR = 5
-FAT95_MINOR = 2
-FAT95_VERSION_SUFFIX =
-FAT95_DATE = 18.12.2026
+FAT95_MAJOR = 6
+FAT95_MINOR = 0
+FAT95_VERSION_SUFFIX = -dev
+FAT95_DATE = 19.12.2026
 
 # Tools versions
 INSTALL95_MAJOR = 4
@@ -170,6 +170,9 @@ AMIFUSE_CYCLES ?= 100
 # (-m68020 -D__68020__=1 / -m68000) is appended in the individual build
 # rules below.  Tools are always built 68000 (single tier).
 VASMFLAGS = -Fhunkexe -nosym $(DEFINITIONS)
+
+# The 68000 tier outgrows 32 Kbyte, so a few bsr become jsr (warning 2047).
+VASMFLAGS += -nowarn=2047
 
 # The handler is also loaded from an RDB by the Kickstart, whose loader knows
 # HUNK_RELOC32 but not HUNK_RELOC32SHORT. -opt-allbra shortens sized branches too.
@@ -554,6 +557,7 @@ test-amifuse: $(TARGET_020)
 	$(Q)python3 $(TESTDIR)/amifuse_suite.py --cycles $(AMIFUSE_CYCLES)
 	$(Q)python3 $(TESTDIR)/amifuse_media.py --suite
 	$(Q)python3 $(TESTDIR)/amifuse_format.py
+	$(Q)python3 $(TESTDIR)/amifuse_exfat.py
 	$(Q)python3 $(TESTDIR)/amifuse_fat_names.py
 	$(Q)python3 $(TESTDIR)/amifuse_full_dir.py
 	$(Q)python3 $(TESTDIR)/amifuse_short_write.py

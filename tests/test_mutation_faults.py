@@ -231,6 +231,80 @@ class MutationFaultTests(unittest.TestCase):
                 self.assertEqual(h.get("ErrorNum", 2), 225)
                 self.assertEqual(h.get("NewFlags", 2), 0)
 
+    def test_failed_exfat_gap_fill_restores_the_handle_without_io(self):
+        """A failed zero fill in front of an exFAT write puts handle, append pointer and valid data length back and keeps the write error."""
+        handle_fields = ("XFH_CurrentPos", "XFH_PosHi", "XFH_Cluster")
+        lock_fields = ("XL_FilePos", "XL_FilePosHi", "XL_FileChain")
+        valid_fields = ("XMSDE_VDL", "XMSDE_VDLHi")
+        # (name, size low/high, contiguous, state before, state the failed fill leaves or None, bytes written);
+        # a state is the handle fields, the lock fields and the valid data length, low word first
+        cases = (
+            ("fails at once", (1536, 0), False, (1024, 0, 4, 1024, 0, 4, 0, 0), None, 0),
+            (
+                "fails half way",
+                (1536, 0),
+                False,
+                (1024, 0, 4, 1024, 0, 4, 0, 0),
+                (512, 0, 3, 512, 0, 3, 512, 0),
+                512,
+            ),
+            (
+                "above 4 GiB",
+                (0x600, 3),
+                True,
+                (0x400, 3, 4, 0x400, 3, 4, 0xFFFFF000, 1),
+                (0x10000, 2, 0x800082, 0x10000, 2, 0x800082, 0x10000, 2),
+                0x11000,
+            ),
+        )
+        for name, (size, size_hi), contiguous, before, moved, written in cases:
+            with self.subTest(name):
+                self.h.close()  # one vamos machine at a time
+                h = self.h = Handler(self.image)
+                self.addCleanup(h.close)
+                handle, lock = self.file()
+                h.set("ExecBase", 0x70000)
+                h.trap(0x70000 + C["AllocMem"], lambda h=h: h.result(0x80000))  # the zero buffer
+                h.trap(0x70000 + C["FreeMem"], lambda h=h: h.result(0))
+                h.set("FATType", 0xFFFE, 2)
+                h.set("BlockShift", 9, 2)
+                h.mem.w32(lock + C["XL_MSDE"] + C["MSDE_FSize"], size)
+                h.mem.w32(lock + C["XL_MSDE"] + C["XMSDE_SizeHi"], size_hi)
+                h.mem.w16(lock + C["XL_MSDE"] + C["MSDE_1L"], 2)
+                h.mem.w8(lock + C["XL_MSDE"] + C["MSDE_unused1"], int(contiguous))
+
+                def put(state, h=h, handle=handle, lock=lock):
+                    for field, value in zip(handle_fields, state[:3], strict=True):
+                        h.mem.w32(handle + C[field], value)
+                    for field, value in zip(lock_fields, state[3:6], strict=True):
+                        h.mem.w32(lock + C[field], value)
+                    for field, value in zip(valid_fields, state[6:], strict=True):
+                        h.mem.w32(lock + C["XL_MSDE"] + C[field], value)
+
+                def state(h=h, handle=handle, lock=lock):
+                    return (
+                        tuple(h.mem.r32(handle + C[f]) for f in handle_fields)
+                        + tuple(h.mem.r32(lock + C[f]) for f in lock_fields)
+                        + tuple(h.mem.r32(lock + C["XL_MSDE"] + C[f]) for f in valid_fields)
+                    )
+
+                calls = []
+
+                def write(calls=calls, h=h, moved=moved, written=written):
+                    calls.append(h.cpu.r_reg(0))
+                    if moved:
+                        put(moved)
+                    h.set("ErrorNum", 225, 2)
+                    h.result(written)
+
+                put(before)
+                h.stub("WriteToFile", write)
+                h.stub("NextCluster", lambda h=h: h.result(C["FAT_READ_ERROR"]))
+                self.assertEqual(h.run("ExFillGap", a2=handle), 0)
+                self.assertEqual(len(calls), 1)  # the fill reached the write
+                self.assertEqual(h.get("ErrorNum", 2), 225)
+                self.assertEqual(state(), before)
+
 
 if __name__ == "__main__":
     unittest.main()

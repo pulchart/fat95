@@ -8,6 +8,8 @@ from pathlib import Path
 import fatnames
 import yaml
 
+BIG = 4 * 1024 * 1024 * 1024 + 65536  # just past 4 GiB; {big_blocks} in the steps is BIG / 512
+
 
 def volume_line(lines, dev):
     """Info lists a device as "FA0 " (3.2) or "FA0:" (3.1, AROS)."""
@@ -19,12 +21,16 @@ def mounted(r):
     return "read/write" in volume_line(r.text("info0.txt").splitlines(), r.dev).lower()
 
 
+def smoke(r):
+    return ("smoke: seeks, SetFileSize, rename, delete", "PASS: smoke" in r.text("smoke.txt"))
+
+
 def fat(r, fs):
     """Mounted, the payload read back, smoke passed, a written file read back and on the image."""
     return [
         ("%s mounted read/write" % fs, mounted(r)),
         ("payload read back", r.got() == r.payload),
-        ("smoke: seeks, SetFileSize, rename, delete", "PASS: smoke" in r.text("smoke.txt")),
+        smoke(r),
         ("written file reads back", r.back() == r.up),
         ("written file on the image", r.image_file("up.bin") == r.up),
     ]
@@ -43,6 +49,60 @@ def nodisk(r, fs):
             "back and uninhibited: mounted again",
             mounted_type not in (None, "ffffffff") and steps.get("back") == mounted_type,
         ),
+    ]
+
+
+FAT95_GUID = bytes.fromhex("ee05fcc46d19944da76eeb80c43987df")  # fat95's vendor extensions
+
+
+def exfat(r, fs):
+    """Mounted, smoke passed, a written file reads back, fsck.exfat finds the volume clean;
+    with the meta fragment List shows the script bit and the comment that fat95's own
+    entries hold, and the second it lists matches the image with LastModified10msIncrement."""
+    out = [
+        ("%s mounted read/write" % fs, mounted(r)),
+        smoke(r),
+        ("written file reads back", r.back() == r.up),
+        ("fsck.exfat finds the volume clean", r.fsck_exfat()),
+    ]
+    if "OUT:meta.txt" in r.text("steps"):
+        listed = r.text("meta.txt")
+        entry = r.exfat_file("meta.txt")
+        own = [x for x in (entry.extras if entry else ()) if x[2:18] == FAT95_GUID]
+        shown = re.search(r"(\d\d):(\d\d):(\d\d)", listed)
+        stamp = entry.mtime & 0xFFFF if entry else 0
+        second = (stamp & 0x1F) * 2 + (entry.ten_ms[1] // 100 if entry else 0)
+        up = r.exfat_file("up.bin")
+        out += [
+            ("up.bin, written by the OS, has a standard set", bool(up) and up.extras == ()),
+            ("List shows the script bit", "s--rwed" in listed),  # AROS lists no h column
+            ("List shows the comment", "An Amiga comment" in listed),
+            ("own entries hold the script bit", bool(own) and own[0][18:20] == b"\0\x40"),
+            ("own entries hold the comment", b"An Amiga comment"[:13] in b"".join(own)),
+            (
+                "List and the image agree to the second, 10 ms field included",
+                bool(shown)
+                and tuple(map(int, shown.groups())) == (stamp >> 11, stamp >> 5 & 0x3F, second),
+            ),
+        ]
+    return out
+
+
+def exfat_big(r, fs):
+    """A file just past 4 GiB written with dd and duplicated with Copy: listed
+    size, sizes and file ends on the image, fsck.exfat clean."""
+    return [
+        ("%s mounted read/write" % fs, mounted(r)),
+        # AmigaOS without 64-bit examine lists 4294967295, the 32-bit clamp
+        (
+            "big.bin listed with %d or the 32-bit clamp" % BIG,
+            any(str(n) in r.text("listbig.txt") for n in (BIG, 0xFFFFFFFF)),
+        ),
+        ("fsck.exfat finds the volume clean", r.fsck_exfat()),
+        ("big.bin size on the image", r.exfat_size("big.bin") == BIG),
+        ("big.bin ends with the dd pattern", r.exfat_tail("big.bin") == b"\xaa" * 65536),
+        ("Copy made big2.bin of the full size", r.exfat_size("big2.bin") == BIG),
+        ("big2.bin ends with the same pattern", r.exfat_tail("big2.bin") == b"\xaa" * 65536),
     ]
 
 
@@ -252,6 +312,8 @@ def installer(r, fs):
 CHECKS = {
     "installer": installer,
     "fat": fat,
+    "exfat": exfat,
+    "exfat_big": exfat_big,
     "stress": stress,
     "names": names,
     "names_pct": names_pct,
@@ -276,7 +338,7 @@ def load(path):
             if "{lang}" in fragments[f]
             else fragments[f]
             for f in s["steps"]
-        )
+        ).replace("{big_blocks}", str(BIG // 512))
         for key, value in s.get("stress", {}).items():
             steps = steps.replace("{st_%s}" % key, str(value))
         sc["steps"] = steps

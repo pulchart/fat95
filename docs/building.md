@@ -20,6 +20,10 @@ export PTABLE=/path/to/amigaos-ptable
 
 `make ptable-sync` moves `extern/ptable` to its `origin/master` tip and rebuilds.
 
+## exFAT
+
+`make test-amifuse` runs the exFAT image tests, which need exfatprogs. The design was inspired by ChaN's FatFs.
+
 ## Release
 
 ```sh

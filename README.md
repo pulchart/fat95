@@ -1,4 +1,4 @@
-# FAT12/16/32 filesystem handler for AmigaOS.
+# FAT12/16/32/exFAT filesystem handler for AmigaOS.
 
 Based on Torsten Jager's fat95 v3.18 (Aminet: [disk/misc/fat95.lha](https://aminet.net/package/disk/misc/fat95)).
 
@@ -8,7 +8,7 @@ Based on Torsten Jager's fat95 v3.18 (Aminet: [disk/misc/fat95.lha](https://amin
 
 **Purpose**
 
-"fat95" is a DOS handler to mount and use FAT12/16/32 volumes just as if they were AMIGA volumes.
+"fat95" is a DOS handler to mount and use FAT12/16/32/exFAT volumes just as if they were AMIGA volumes.
 
 **Personal Note**
 
@@ -32,11 +32,12 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 
 * Workbench and applications support
 * Diskchange autosense
-* Format type autosense: FAT12, FAT16 and FAT32
+* Format type autosense: FAT12, FAT16, FAT32 and exFAT
 * MBR and GPT partition table support
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16
 * Large harddisk support via TD64 or direct SCSI
+* exFAT with AmigaDOS attributes, large files and fine time stamping
 * Long filenames (up to 104 chars for now)
 * Characters outside the code page as escapes such as `^880`, see [File Names](#file-names)
 * Inquiry, read, write, and maintenance access
@@ -195,6 +196,7 @@ Available options:
 | `m` | Mount used: claim a partition even when another handler already serves it (normally such a mount is refused, see below). Two handlers then cache the same volume: reading mostly works, any write corrupts it, so this is strictly at your own risk | OFF |
 | `+n<char>` | Escape character of long names, one of ^ % ! $, the at sign and the backquote, for example `+n%` | `^` |
 | `-n` | No escapes: characters outside the code page show as `_`, and names that differ only there look alike | escapes on |
+| `e` | exFAT volumes, experimental, see [exFAT](#exfat) | ON |
 
 A partition another handler already serves is refused on the auto-detect path: the mount fails and accesses report `object is in use` (error 202) instead of starting a second handler on the same volume, which corrupts it on write. The `m` option overrides the refusal for its own mountlist; the extra mount is then listed as its own `partition.resource` row next to the owner's.
 
@@ -226,25 +228,27 @@ Surfaces = 1
 
 **Choosing which partition to mount**
 
-There are two ways to tell fat95 which FAT partition a mount should use. Both work, and you can use them at the same time on one system. Each mountlist picks its way by its **DosType** value, so use whichever you like.
+There are two ways to tell fat95 which partition a mount should use. Both work, and you can use them at the same time on one system. Each mountlist picks its way by its **DosType** value, so use whichever you like.
 
-*Option A: DosType byte (`FAT\<n>`)*
+*Option A: DosType byte (`FAT\<n>` or `EXF\<n>`)*
 
 The partition selector is the last byte of the DosType. The device name can be anything you like.
 
-| DosType | Hex Value | Description |
-|---------|-----------|-------------|
-| FAT\0 | 0x46415400 | Floppies only |
-| FAT\1 | 0x46415401 | Partition 0: first MBR primary or GPT entry |
-| FAT\2 | 0x46415402 | Partition 1 |
-| FAT\3 | 0x46415403 | Partition 2 |
-| FAT\4 | 0x46415404 | Partition 3: last MBR primary |
-| FAT\5 | 0x46415405 | Partition 4: first MBR logical drive |
-| FAT\6 | 0x46415406 | Partition 5, etc. |
+| Partition | FAT DosType | exFAT DosType | Description |
+|-----------|-------------|---------------|-------------|
+| none | `FAT\0` (0x46415400) | `EXF\0` (0x45584600) | Floppies only |
+| 0 | `FAT\1` (0x46415401) | `EXF\1` (0x45584601) | First MBR primary or GPT entry |
+| 1 | `FAT\2` (0x46415402) | `EXF\2` (0x45584602) | |
+| 2 | `FAT\3` (0x46415403) | `EXF\3` (0x45584603) | |
+| 3 | `FAT\4` (0x46415404) | `EXF\4` (0x45584604) | Last MBR primary |
+| 4 | `FAT\5` (0x46415405) | `EXF\5` (0x45584605) | First MBR logical drive |
+| 5 | `FAT\6` (0x46415406) | `EXF\6` (0x45584606) | etc. |
+
+Both DosTypes mount FAT and exFAT volumes. They differ only in what Format writes, see [exFAT](#exfat).
 
 *Option B: device name suffix*
 
-Use DosType `0x464154FF` for **every** FAT mount, and the number at the end of the device name picks the partition. The number is 0-based, like `DF0:` and `HD0:`:
+Use DosType `0x464154FF` (`FAT\$ff`), or `0x455846FF` (`EXF\$ff`) for a drive Format should make exFAT, for **every** mount, and the number at the end of the device name picks the partition. The number is 0-based, like `DF0:` and `HD0:`:
 
 | Device name | DosType | Mounts |
 |-------------|---------|--------|
@@ -266,7 +270,7 @@ The partition number is its place in the partition table, as `lsptres` shows in 
 
 The whole trailing digit run is read as one decimal number. To mount several partitions from one card, copy the mountlist to `CF0`, `CF1`, `CF4`. The DosType stays the same; only the leading device name differs.
 
-Because every FAT mount uses the same DosType (`0x464154FF`), fat95 needs only one entry in `FileSystem.resource`, no matter how many partitions you mount. With the DosType-byte way each distinct `FAT\<n>` you use needs its own `FileSystem.resource` entry (and when fat95 is ROM-resident it registers `FAT\0`..`FAT\12`, one entry each, at boot). One entry instead of many means a little less memory and a shorter resource list. You can see the entries with the [`lsfsres`](docs/lsfsres.md) tool.
+Because every FAT mount uses the same DosType (`0x464154FF`), fat95 needs only one entry in `FileSystem.resource`, no matter how many partitions you mount. With the DosType-byte way each distinct `FAT\<n>` you use needs its own `FileSystem.resource` entry (and when fat95 is ROM-resident it registers `FAT\0`..`FAT\12` and `EXF\0`..`EXF\12`, one entry each, plus `FAT\$ff` and `EXF\$ff`, at boot). One entry instead of many means a little less memory and a shorter resource list. You can see the entries with the [`lsfsres`](docs/lsfsres.md) tool.
 
 *Floppies and other unpartitioned media* behave identically under both schemes: the whole disk is mounted as one FAT volume and the partition selector is ignored (the physical drive is chosen by `Unit=`). A floppy mountlist using either DosType mounts the same way.
 
@@ -282,7 +286,7 @@ For MBR disks, fat95 recognizes these partition types:
 | 0x0B | FAT32 |
 | 0x0C | FAT32, LBA |
 | 0x0E | FAT16, LBA |
-| 0x07 | NTFS/exFAT type ID: mounted if the volume is FAT (ptable.library 2.3) |
+| 0x07 | NTFS/exFAT type ID: mounted if the volume is FAT or exFAT (ptable.library 2.3) |
 | 0x05, 0x0F, 0x85 | Extended partition: FAT logical drives inside are found (ptable.library 2.1) |
 
 For GPT disks, fat95 considers only partition entries whose **type GUID** is one of the following:
@@ -393,34 +397,93 @@ mount CF0:
 
 ## Special Features
 
-fat95 uses file comments for special commands:
+fat95 takes special commands from file comments, for example `filenote CF0:anyfile "!scandisk"`.
 
-**Scandisk**
+| Command | Function | FAT12/16/32 | exFAT |
+|---|---|---|---|
+| `!scandisk` | Recovers lost files and fixes disk errors | yes | no |
+| `!erase` | Overwrites deleted files with zeroes (unrecoverable delete), uses the CompactFlash built-in erase when available | yes | yes |
+| `!control -dD` | Changes configuration options at runtime | yes | yes |
+| `!file` | Turns a directory into a file that holds the directory blocks | yes | no |
+| `!dir` | Turns a file into an empty directory | yes | no |
 
-```
-filenote CF0:anyfile "!scandisk"
-```
+`!scandisk` and `!erase` can be aborted with `<ESC>`.
 
-Recovers lost files and fixes disk errors.
+## exFAT
 
-**Control Options**
+The fat95 handler now understands the exFAT filesystem. The support is experimental. Control `-e` turns the detection off, and an exFAT volume then shows as not a DOS disk.
 
-```
-filenote CF0:anyfile "!control -dD"
-```
+exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection), and it also decides what Format writes.
 
-Changes configuration options at runtime.
+| DosType | Hex value | Mounts | Format writes |
+|---|---|---|---|
+| `FAT\<n>`, `FAT\$ff` | 464154xx | FAT and exFAT volumes | FAT, an exFAT volume stays exFAT |
+| `EXF\<n>`, `EXF\$ff` | 455846xx | FAT and exFAT volumes | exFAT |
 
-**Security Erase**
+### What works
 
-```
-filenote CF0:anyfile "!erase"
-```
+* Reading, writing, creating, deleting, renaming, directories, relabeling
+* Volumes up to 2 TBytes, and up to 16 TBytes on disks with 4096-byte sectors
+* Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
+* Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
+* Entries fat95 does not know, such as vendor extensions of other systems, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
 
-Overwrites deleted files with zeroes (unrecoverable delete).
-Works with CompactFlash built-in erase when available.
+### Formatting
 
-**Note:** scandisk and erase can be aborted with `<ESC>`.
+Every `EXF` DosType formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented.
+
+| Volume size | Cluster size |
+|---|---|
+| up to 256 MBytes | 4 KBytes |
+| up to 32 GBytes | 32 KBytes |
+| above 32 GBytes | 128 KBytes |
+
+### Protection bits, comments and owners
+
+Protection bits the attributes cannot hold, comments up to 79 characters and owners (ACTION_SET_OWNER) go to vendor extension entries with the GUID c4fc05ee-196d-4d94-a76e-eb80c43987df.
+
+* Only files that need them get them, and they go when no longer needed.
+* Hidden, pure, archive and read only, which is no writing and no deleting, stay in the attributes, so changes made by other systems show. The d bit allows deleting and the w bit writing, also when read only is set.
+* Rename keeps the entries, MODE_NEWFILE starts the file without them.
+* A comment that does not fit beside other entries of the file fails with error 220, comment too big.
+* A comment that starts with `!` and a command word stays a command (see [Special Features](#special-features)).
+
+Each entry is 32 bytes. Kind 0 always comes first, kinds 1 to 7 follow only for a comment.
+
+| Bytes | Kind 0 | Kinds 1 to 7 |
+|---|---|---|
+| 0 | E0h, vendor extension | E0h, vendor extension |
+| 1 | 0, flags | 0, flags |
+| 2 to 17 | GUID | GUID |
+| 18 | 0, the kind | 1 to 7, the kind |
+| 19 to 22 | protection bits, little-endian long | comment bytes |
+| 23 and 24 | UID, little-endian word | comment bytes |
+| 25 and 26 | GID, little-endian word | comment bytes |
+| 27 | comment length | comment bytes |
+| 28 to 31 | 0 | comment bytes |
+
+The GUID is stored as `ee 05 fc c4 6d 19 94 4d a7 6e eb 80 c4 39 87 df`. Kind 1 holds comment bytes 1 to 13, kind 2 bytes 14 to 26 and so on.
+
+### Files above 4 GBytes
+
+| Packets | Behaviour |
+|---|---|
+| ACTION_READ, ACTION_WRITE | continue past 4 GBytes, with or without 64-bit packets |
+| ACTION_SEEK, ACTION_SET_FILE_SIZE | signed 32-bit offsets from beginning, current position or end, and fail when the result does not fit 32 bits. ACTION_SEEK returns the low 32 bits of the old position |
+| Examine without the 64-bit packets | shows 4 GBytes - 1 |
+| ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64, ACTION_GET_FILE_SIZE64 (8001 to 8004) | reach every position and size exactly, on exFAT only |
+| ACTION_EXAMINE_OBJECT64, ACTION_EXAMINE_NEXT64, ACTION_EXAMINE_FH64 (26408 to 26410, the MorphOS and AROS packets) | return the full size, on exFAT only |
+
+### Limits
+
+* Names have up to 104 characters, escapes included (see [File Names](#file-names)).
+* Time stamps are local time, the time zone fields are ignored and written as not valid.
+* A volume whose up-case table is missing, unreadable or malformed mounts read only.
+* The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them.
+* On a volume with a second FAT (TexFAT) only the active FAT is kept current.
+* `!scandisk`, `!file` and `!dir` do not work (see [Special Features](#special-features)).
+
+The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 
 ## File Names
 
