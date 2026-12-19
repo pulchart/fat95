@@ -9170,6 +9170,8 @@ lex_clear:
 	move.l	a2,a1
 	bsr	ExShowName		;name as a listing shows it
 	lea	XMSDE_FullName(a2),a0
+	bsr	ExBadName
+	bne	lex_badname
 	bsr	ExCountUnits		;UTF-16 units
 	moveq.l	#14,d1
 	add.w	d0,d1
@@ -9187,6 +9189,9 @@ lex_clear:
 	move.l	d0,XMSDE_ExtKey(a2)
 	move.w	d1,XMSDE_ExtOffset(a2)
 	bra	lob_xlock
+lex_badname:
+	move.w	#210,ErrorNum(a4)	;invalid component name
+	bra	lob_ready
 
 ;- - exFAT name compare through the volume's up-case table
 
@@ -11336,6 +11341,43 @@ ecnt_end:
 	move.w	d1,d0
 	movem.l	(sp)+,d1-d2/a1
 	rts
+
+; a0 <- name; d0 -> 1 when it holds a char exFAT does not allow, else 0
+
+ExBadName:
+	movem.l	d4/a0-a1/a6,-(sp)
+	move.l	a0,a1
+	move.l	CodePage(a4),a6
+	moveq.l	#0,d4			;no pending low surrogate
+ebn_loop:
+	tst.w	d4
+	bne	ebn_unit
+	tst.b	(a1)
+	beq	ebn_ok
+ebn_unit:
+	bsr	ExNextUnit
+	cmp.w	#$20,d0
+	bcs	ebn_bad			;control char
+	cmp.w	#$80,d0
+	bcc	ebn_loop
+	lea	ebn_chars(pc),a0
+ebn_scan:
+	tst.b	(a0)
+	beq	ebn_loop
+	cmp.b	(a0)+,d0
+	bne	ebn_scan
+ebn_bad:
+	moveq.l	#1,d0
+	bra	ebn_end
+ebn_ok:
+	moveq.l	#0,d0
+ebn_end:
+	movem.l	(sp)+,d4/a0-a1/a6
+	rts
+
+ebn_chars:
+	dc.b	'"*/:<>?',$5c,'|',0
+	even
 
 ; a0 <- typed name (ends at 0 or /), a1 <- entry; its long name and
 ; length become the text a listing shows for the same units, or the
