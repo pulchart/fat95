@@ -415,6 +415,7 @@ exFAT is experimental and on by default. Control `-e` turns it off; an exFAT vol
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
 * Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
+* Entries fat95 does not know, such as vendor extensions, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
 * Files above 4 GBytes (see below)
 * Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
 * Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
@@ -428,9 +429,7 @@ exFAT is experimental and on by default. Control `-e` turns it off; an exFAT vol
 
 **Not covered**
 
-The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them. The backup boot sector is not updated, and on a volume with a second FAT (TexFAT) only the active FAT is kept current.
-
-A file or directory can carry entries fat95 does not know, such as vendor extensions. It is shown and read as usual, but a rename drops those entries, and a delete leaves the clusters of a vendor allocation entry in use.
+The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them. On a volume with a second FAT (TexFAT) only the active FAT is kept current.
 
 Names have up to 104 characters, escapes included (see Features). Time stamps are local time, the time zone fields are ignored and written as not valid. A volume whose up-case table is missing, unreadable or malformed mounts read only. `!scandisk`, `!file` and `!dir` do not work (see Special Features).
 
