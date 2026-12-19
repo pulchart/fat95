@@ -511,6 +511,27 @@ def case_relabel(driver):
             assert "A.TXT" in v.walk()
 
 
+DOSTYPE_EXFAT = 0x45584600  # EXF\0
+
+
+def format_exfat(image, driver, name="FMTEXFAT"):
+    """Inhibit, format with DosType EXF\\0 and release the volume."""
+    b = bridge(image, driver)
+    try:
+        b.launcher.send_inhibit(b.state, True)
+        b._run_until_replies()
+        _, bname = b.launcher.alloc_bstr(name, label="FormatVolName")
+        b.launcher.send_format(b.state, bname, DOSTYPE_EXFAT)
+        reply = b._run_until_replies(max_iters=4000, cycles=2_000_000)[-1]
+        assert reply[2] != 0, f"format failed: {reply[2:]}"
+        b.launcher.send_inhibit(b.state, False)
+        b._run_until_replies()
+        return b
+    except BaseException:
+        b.close()
+        raise
+
+
 def case_unlabelled(driver):
     """A volume formatted without a label mounts under the serial-number name and can be labelled."""
     import re
@@ -535,6 +556,41 @@ def case_unlabelled(driver):
             assert v.label == "NAMED", v.label
 
 
+def case_format(driver):
+    """ACTION_FORMAT with DosType EXF writes a volume that fsck.exfat accepts and the handler uses."""
+    for size, kib in ((8 * 1024 * 1024, 4), (64 * 1024 * 1024, 4), (600 * 1024 * 1024, 32)):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "fmt.img"
+            with image.open("wb") as f:
+                f.truncate(size)
+            b = format_exfat(image, driver)
+            try:
+                assert b.volume_name() == "FMTEXFAT", b.volume_name()
+                b.put("/hello.txt", b"hello after format")
+                b.free_lock(okay(b.create_dir(0, "dir")))
+                b.put("/dir/file.bin", payload(100000, 51))
+            finally:
+                b.shutdown_handler()
+                b.close()
+            check_tree(
+                image,
+                {
+                    "hello.txt": b"hello after format",
+                    "dir": None,
+                    "dir/file.bin": payload(100000, 51),
+                },
+            )
+            with ex.ExFat(image) as v:
+                assert v.label == "FMTEXFAT", v.label
+                assert v.cluster_size == kib * 1024, (size, v.cluster_size)
+                assert v.upcase[ord("a")] == ord("A") and v.upcase[0xE9] == 0xC9
+                assert (
+                    v.upcase[0x3B1] == 0x391
+                    and v.upcase[0x430] == 0x410
+                    and v.upcase[0x101] == 0x100
+                )
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -549,6 +605,7 @@ CASES = [
     case_packets64,
     case_relabel,
     case_unlabelled,
+    case_format,
 ]
 
 

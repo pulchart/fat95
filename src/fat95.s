@@ -4371,6 +4371,23 @@ fd_t4:
 	tst.l	d0
 	beq.w	fmd_nomem
 
+	cmp.l	#"EXF"<<8,12(a5)	;DosType EXF\0 asks for exFAT,..
+	beq	fmd_exfat
+	cmp.w	#-2,FATType(a4)		;..and an exFAT volume stays one
+	bne	fmd_notex
+fmd_exfat:
+	pea	-12(a5)
+	bsr	FormatExFat
+	addq.l	#4,sp
+	move.l	d0,d2
+	moveq.l	#MSDE_Sizeof,d0
+	add.w	BlockSize(a4),d0
+	move.l	a2,a1
+	CALLEXEC FreeMem
+	tst.l	d2
+	bne	fmd_ok
+	bra	fmd_close		;failed: d2 = FALSE
+fmd_notex:
 	lea	BootSample12(pc),a0
 	move.w	FATType(a4),d4
 	bpl.s	fmd_b1
@@ -4700,6 +4717,571 @@ fmd_cloop:
 
 	rts
 
+;--- format a volume as exFAT ------------------------------
+; Layout: boot regions (24 blocks), one FAT, the cluster heap with the
+; allocation bitmap, the up-case table and the root dir at its start.
+; The up-case table is generated from UpperRules.
+; <- a2 = scratch buffer (BlockSize + 32 bytes), 4(sp) = &name entry
+;    (11 characters + MSDE_Flags);
+; -> d0 = BOOL
+
+FX_CB		= -4			;blocks per cluster
+FX_CSH		= -8			;log2 of FX_CB
+FX_FATOFF	= -12
+FX_FATLEN	= -16
+FX_HEAP		= -20
+FX_CLUSTERS	= -24
+FX_BMBYTES	= -28
+FX_BMCL		= -32			;clusters of the bitmap
+FX_UPLEN	= -36
+FX_UPSUM	= -40
+FX_UPCL		= -44
+FX_UPBUF	= -48
+FX_ZBUF		= -52
+FX_SUM		= -56			;boot region checksum
+FX_ZBLOCKS	= -60			;blocks in FX_ZBUF
+
+FormatExFat:
+	link.w	a5,#-60
+	movem.l	d2-d7/a3,-(sp)
+	clr.l	FX_UPBUF(a5)
+	clr.l	FX_ZBUF(a5)
+
+;- - layout - - - - - - - - - - - - - - - - - - - - - - - -
+
+	cmp.l	#4096,TotalBlocks(a4)
+	bcs	fx_small
+	move.l	TotalBlocks(a4),d0
+	moveq.l	#20,d3
+	sub.w	BlockShift(a4),d3
+	lsr.l	d3,d0			;MByte
+	move.l	#4096,d2		;cluster size in bytes
+	cmp.l	#256,d0
+	bls	fx_cs
+	move.l	#32768,d2
+	cmp.l	#32768,d0
+	bls	fx_cs
+	move.l	#131072,d2
+fx_cs:
+	move.w	BlockShift(a4),d1
+	lsr.l	d1,d2
+	move.l	d2,FX_CB(a5)		;blocks per cluster
+	move.l	d2,d0
+	LOG2
+	move.l	d0,FX_CSH(a5)
+	move.l	#2048,d3		;FAT offset: 2048 blocks or less
+	cmp.l	#65536,TotalBlocks(a4)
+	bcc	fx_fo
+	move.l	#128,d3
+fx_fo:
+	move.l	d3,FX_FATOFF(a5)
+	move.l	TotalBlocks(a4),d0
+	sub.l	d3,d0
+	move.l	d0,d1
+	move.l	FX_CSH(a5),d2
+	lsr.l	d2,d1			;upper limit of the cluster count
+	addq.l	#2,d1
+	lsl.l	#2,d1
+	add.l	BlockMask(a4),d1
+	move.w	BlockShift(a4),d2
+	lsr.l	d2,d1			;FAT length
+	move.l	d1,FX_FATLEN(a5)
+	add.l	d3,d1
+	move.l	FX_CB(a5),d0
+	subq.l	#1,d0
+	add.l	d0,d1
+	not.l	d0
+	and.l	d0,d1			;cluster heap, aligned to the cluster size
+	move.l	d1,FX_HEAP(a5)
+	move.l	TotalBlocks(a4),d0
+	sub.l	d1,d0
+	bls	fx_small
+	move.l	FX_CSH(a5),d2
+	lsr.l	d2,d0
+	move.l	d0,FX_CLUSTERS(a5)
+	cmp.l	#16,d0
+	bcs	fx_small
+	addq.l	#7,d0
+	lsr.l	#3,d0
+	move.l	d0,FX_BMBYTES(a5)	;bitmap bytes
+	move.w	BlockShift(a4),d1
+	add.w	FX_CSH+2(a5),d1		;log2 of the cluster size
+	move.l	#1,d2
+	lsl.l	d1,d2
+	subq.l	#1,d2
+	add.l	d2,d0
+	lsr.l	d1,d0
+	move.l	d0,FX_BMCL(a5)
+
+;- - buffers: up-case table and zeros - - - - - - - - - - -
+
+	move.l	#8192,d0
+	move.l	BufMemType(a4),d1
+	CALLEXEC AllocMem
+	move.l	d0,FX_UPBUF(a5)
+	beq	fx_nomem
+	move.l	#32768,d0
+	move.l	BufMemType(a4),d1
+	or.l	#MEMF_CLEAR,d1
+	CALLEXEC AllocMem
+	move.l	d0,FX_ZBUF(a5)
+	beq	fx_nomem
+	moveq.l	#15,d0
+	sub.w	BlockShift(a4),d0
+	moveq.l	#1,d1
+	lsl.l	d0,d1
+	move.l	d1,FX_ZBLOCKS(a5)	;blocks per 32 Kbyte
+
+;- - generate the up-case table - - - - - - - - - - - - - -
+
+	move.l	FX_UPBUF(a5),a3
+	lea	UpperRules(pc),a0
+	moveq.l	#0,d3			;next unit to describe
+fx_gen:
+	moveq.l	#0,d4
+	move.w	(a0)+,d4
+	cmp.w	#$ffff,d4
+	beq	fx_gdone
+	moveq.l	#0,d5
+	move.w	(a0)+,d5
+	move.w	(a0)+,d6
+	move.w	(a0)+,d7
+	move.l	d4,d0
+	sub.l	d3,d0
+	beq	fx_nogap
+	move.w	#$ffff,(a3)+		;identity run: $ffff, count
+	ror.w	#8,d0
+	move.w	d0,(a3)+
+fx_nogap:
+fx_unit:
+	move.w	d4,d0
+	tst.w	d6
+	beq	fx_delta
+	cmp.w	#3,d6
+	beq	fx_single
+	move.w	d4,d1
+	and.w	#1,d1			;mode 1: odd units, mode 2: even units
+	cmp.w	#2,d6
+	bne	fx_par
+	eor.w	#1,d1
+fx_par:
+	tst.w	d1
+	beq	fx_emit
+	subq.w	#1,d0
+	bra	fx_emit
+fx_single:
+	move.w	d7,d0
+	bra	fx_emit
+fx_delta:
+	add.w	d7,d0
+fx_emit:
+	ror.w	#8,d0
+	move.w	d0,(a3)+
+	addq.w	#1,d4
+	cmp.w	d5,d4
+	bls	fx_unit
+	move.l	d5,d3
+	addq.l	#1,d3
+	bra	fx_gen
+fx_gdone:
+	move.l	a3,d0
+	sub.l	FX_UPBUF(a5),d0
+	move.l	d0,FX_UPLEN(a5)
+	move.l	FX_UPBUF(a5),a1
+	moveq.l	#0,d2			;checksum
+	moveq.l	#0,d1
+	move.l	d0,d3
+	subq.l	#1,d3
+fx_usum:
+	move.b	(a1)+,d1
+	ror.l	#1,d2
+	add.l	d1,d2
+	subq.l	#1,d3
+	bpl	fx_usum
+	move.l	d2,FX_UPSUM(a5)
+	move.l	FX_UPLEN(a5),d0
+	move.w	BlockShift(a4),d1
+	add.w	FX_CSH+2(a5),d1
+	moveq.l	#1,d2
+	lsl.l	d1,d2
+	subq.l	#1,d2
+	add.l	d2,d0
+	lsr.l	d1,d0
+	move.l	d0,FX_UPCL(a5)
+
+;- - FAT - - - - - - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	FX_FATOFF(a5),d0
+	move.l	FX_FATLEN(a5),d1
+	bsr	fx_zero
+	move.l	a2,a0
+	bsr	fx_clrbuf
+	move.l	#$f8ffffff,d0
+	move.l	d0,(a2)			;FAT[0]: media descriptor
+	moveq.l	#-1,d0
+	move.l	d0,4(a2)		;FAT[1]
+	lea	8(a2),a0		;FAT[2..]: chains of the three files
+	moveq.l	#2,d2			;cluster of the entry
+	move.l	FX_BMCL(a5),d4
+	bsr	fx_chain
+	move.l	FX_UPCL(a5),d4
+	bsr	fx_chain
+	moveq.l	#1,d4			;the root dir
+	bsr	fx_chain
+	move.l	FX_FATOFF(a5),d0
+	move.l	a2,a0
+	bsr	_WBlock
+
+;- - allocation bitmap - - - - - - - - - - - - - - - - - - -
+
+	move.l	FX_HEAP(a5),d0
+	move.l	FX_BMCL(a5),d1
+	move.w	FX_CSH+2(a5),d2
+	lsl.l	d2,d1
+	bsr	fx_zero
+	bsr	fx_clrbuf
+	move.l	FX_BMCL(a5),d0
+	add.l	FX_UPCL(a5),d0
+	addq.l	#1,d0			;clusters in use
+	move.l	a2,a0
+fx_bits:
+	move.l	d0,d1
+	cmp.w	#8,d1
+	bcs	fx_blast
+	move.b	#$ff,(a0)+
+	subq.l	#8,d0
+	bra	fx_bits
+fx_blast:
+	moveq.l	#1,d2
+	lsl.b	d1,d2
+	subq.b	#1,d2
+	move.b	d2,(a0)
+	move.l	FX_HEAP(a5),d0
+	move.l	a2,a0
+	bsr	_WBlock
+
+;- - up-case table - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	FX_UPCL(a5),d1
+	move.w	FX_CSH+2(a5),d2
+	lsl.l	d2,d1			;blocks of the table
+	move.l	FX_BMCL(a5),d0
+	move.w	FX_CSH+2(a5),d2
+	lsl.l	d2,d0
+	add.l	FX_HEAP(a5),d0		;first block of the table
+	move.l	d0,d6
+	bsr	fx_zero
+	move.l	FX_UPLEN(a5),d3
+	move.l	FX_UPBUF(a5),a3
+fx_up:
+	tst.l	d3
+	ble	fx_updone
+	bsr	fx_clrbuf
+	move.l	a2,a0
+	moveq.l	#0,d1
+	move.w	BlockSize(a4),d1
+	cmp.l	d3,d1
+	bls	fx_upn
+	move.l	d3,d1
+fx_upn:
+	sub.l	d1,d3
+	subq.l	#1,d1
+fx_upc:
+	move.b	(a3)+,(a0)+
+	dbf	d1,fx_upc
+	move.l	d6,d0
+	move.l	a2,a0
+	bsr	_WBlock
+	addq.l	#1,d6
+	bra	fx_up
+fx_updone:
+
+;- - root dir - - - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	FX_BMCL(a5),d0
+	add.l	FX_UPCL(a5),d0
+	move.w	FX_CSH+2(a5),d2
+	lsl.l	d2,d0
+	add.l	FX_HEAP(a5),d0		;first block of the root dir
+	move.l	d0,d6
+	move.l	FX_CB(a5),d1
+	bsr	fx_zero
+	bsr	fx_clrbuf
+	move.l	a2,a1
+	move.l	8(a5),a0		;&name entry
+	moveq.l	#11,d0
+fx_trim:
+	tst.w	d0
+	beq	fx_label
+	cmp.b	#' ',-1(a0,d0.w)
+	bne	fx_label
+	subq.w	#1,d0
+	bra	fx_trim
+fx_label:
+	tst.w	d0
+	beq	fx_nolabel
+	move.b	#$83,(a1)
+	move.b	d0,1(a1)
+	addq.l	#2,a1
+	move.l	CodePage(a4),a6
+	subq.w	#1,d0
+fx_lchar:
+	moveq.l	#0,d1
+	move.b	(a0)+,d1
+	cmp.w	#0,a6
+	beq	fx_lplain
+	add.w	d1,d1
+	move.b	(a6,d1.w),-(sp)
+	move.b	1(a6,d1.w),d1
+	move.b	d1,(a1)+
+	move.b	(sp)+,(a1)+
+	dbf	d0,fx_lchar
+	bra	fx_lnext
+fx_lplain:
+	move.b	d1,(a1)+
+	clr.b	(a1)+
+	dbf	d0,fx_lchar
+fx_lnext:
+	lea	32(a2),a1
+fx_nolabel:
+	cmp.l	a2,a1
+	bne	fx_rootent
+	move.l	a2,a1
+fx_rootent:
+	move.b	#$81,(a1)		;allocation bitmap
+	moveq.l	#2,d0
+	WriteLE_L 20,a1,d0
+	move.l	FX_BMBYTES(a5),d0
+	WriteLE_L 24,a1,d0
+	lea	32(a1),a1
+	move.b	#$82,(a1)		;up-case table
+	move.l	FX_UPSUM(a5),d0
+	WriteLE_L 4,a1,d0
+	move.l	FX_BMCL(a5),d0
+	addq.l	#2,d0
+	WriteLE_L 20,a1,d0
+	move.l	FX_UPLEN(a5),d0
+	WriteLE_L 24,a1,d0
+	move.l	d6,d0
+	move.l	a2,a0
+	bsr	_WBlock
+
+;- - boot regions - - - - - - - - - - - - - - - - - - - - -
+
+	moveq.l	#0,d7			;boot checksum
+	moveq.l	#0,d2			;block in the region
+fx_boot:
+	bsr	fx_clrbuf
+	cmp.w	#11,d2
+	beq	fx_bdone		;block 11 holds the checksum
+	tst.w	d2
+	bne	fx_bext
+	bsr	fx_bootsector
+	bra	fx_bsum
+fx_bext:
+	cmp.w	#8,d2
+	bhi	fx_bsum			;blocks 9 and 10: OEM parameters, reserved
+	move.w	BlockSize(a4),d0
+	move.b	#$55,-2(a2,d0.w)	;extended boot signature $aa550000
+	move.b	#$aa,-1(a2,d0.w)
+fx_bsum:
+	bsr	fx_bootsum
+	bra	fx_bwrite
+fx_bdone:
+	move.l	d7,d3			;block 11: the checksum, repeated
+	move.l	a2,a1
+	moveq.l	#0,d4
+	move.w	BlockSize(a4),d4
+	lsr.w	#2,d4
+	subq.w	#1,d4
+fx_bcs:
+	move.l	d3,d0
+	WriteLE_L 0,a1,d0
+	addq.l	#4,a1
+	dbf	d4,fx_bcs
+fx_bwrite:
+	move.l	d2,d0
+	move.l	a2,a0
+	bsr	_WBlock			;main boot region..
+	move.l	d2,d0
+	add.l	#12,d0
+	move.l	a2,a0
+	bsr	_WBlock			;..and its backup
+	addq.w	#1,d2
+	cmp.w	#12,d2
+	bcs	fx_boot
+
+	moveq.l	#TRUE,d0
+fx_end:
+	move.l	d0,d2
+	move.l	FX_UPBUF(a5),d0
+	beq	fx_nofree1
+	move.l	d0,a1
+	move.l	#8192,d0
+	CALLEXEC FreeMem
+fx_nofree1:
+	move.l	FX_ZBUF(a5),d0
+	beq	fx_nofree2
+	move.l	d0,a1
+	move.l	#32768,d0
+	CALLEXEC FreeMem
+fx_nofree2:
+	move.l	d2,d0
+	movem.l	(sp)+,d2-d7/a3
+	unlk	a5
+	rts
+
+fx_small:
+	move.w	#221,ErrorNum(a4)	;volume too small
+	bra	fx_fail
+fx_nomem:
+	move.w	#103,ErrorNum(a4)
+fx_fail:
+	moveq.l	#FALSE,d0
+	bra	fx_end
+
+; FAT entries for a file of d4 clusters starting at cluster d2,
+; a0 -> entry, advances both
+
+fx_chain:
+	subq.l	#1,d4
+	bmi	fx_cend
+fx_clink:
+	tst.l	d4
+	beq	fx_clast
+	move.l	d2,d0
+	addq.l	#1,d0			;next cluster
+	bra	fx_cput
+fx_clast:
+	moveq.l	#-1,d0
+fx_cput:
+	WriteLE_L 0,a0,d0
+	addq.l	#4,a0
+	addq.l	#1,d2
+	subq.l	#1,d4
+	bpl	fx_clink
+fx_cend:
+	rts
+
+; clear the scratch block
+
+fx_clrbuf:
+	move.l	a2,a0
+	move.w	BlockSize(a4),d1
+	moveq.l	#0,d0
+fx_cb1:
+	move.l	d0,(a0)+
+	subq.w	#4,d1
+	bgt	fx_cb1
+	rts
+
+; write d1 blocks of zeros from block d0 (relative to the partition)
+
+fx_zero:
+	movem.l	d2-d3,-(sp)
+	move.l	d0,d2
+	move.l	d1,d3
+fx_z1:
+	tst.l	d3
+	ble	fx_z9
+	move.l	FX_ZBLOCKS(a5),d1
+	cmp.l	d3,d1
+	bls	fx_z2
+	move.l	d3,d1
+fx_z2:
+	sub.l	d1,d3
+	move.l	d2,d0
+	add.l	d1,d2
+	add.l	FirstBlock(a4),d0
+	move.l	FX_ZBUF(a5),a0
+	bsr	_Write
+	bra	fx_z1
+fx_z9:
+	movem.l	(sp)+,d2-d3
+	rts
+
+; boot sector in the scratch block
+
+fx_bootsector:
+	move.b	#$eb,(a2)
+	move.b	#$76,1(a2)
+	move.b	#$90,2(a2)
+	lea	fx_oem(pc),a0
+	lea	3(a2),a1
+	moveq.l	#8-1,d0
+fx_bs1:
+	move.b	(a0)+,(a1)+
+	dbf	d0,fx_bs1
+	move.l	FirstBlock(a4),d0
+	WriteLE_L 64,a2,d0		;PartitionOffset
+	move.l	TotalBlocks(a4),d0
+	WriteLE_L 72,a2,d0		;VolumeLength
+	move.l	FX_FATOFF(a5),d0
+	WriteLE_L 80,a2,d0
+	move.l	FX_FATLEN(a5),d0
+	WriteLE_L 84,a2,d0
+	move.l	FX_HEAP(a5),d0
+	WriteLE_L 88,a2,d0
+	move.l	FX_CLUSTERS(a5),d0
+	WriteLE_L 92,a2,d0
+	move.l	FX_BMCL(a5),d0
+	add.l	FX_UPCL(a5),d0
+	addq.l	#2,d0			;the root dir is behind bitmap and table
+	WriteLE_L 96,a2,d0
+	move.l	SerialNum(a4),d0
+	WriteLE_L 100,a2,d0
+	move.b	#$00,104(a2)
+	move.b	#$01,105(a2)		;revision 1.00
+	move.w	BlockShift(a4),d0
+	move.b	d0,108(a2)
+	move.w	FX_CSH+2(a5),d0
+	move.b	d0,109(a2)
+	move.b	#1,110(a2)		;1 FAT
+	move.b	#$80,111(a2)
+	lea	BootSample32+$5a(pc),a0
+	lea	120(a2),a1
+	move.w	#390-1,d0
+fx_bs2:
+	move.b	(a0)+,(a1)+
+	dbf	d0,fx_bs2
+	move.b	#$55,510(a2)
+	move.b	#$aa,511(a2)
+	move.w	BlockSize(a4),d0
+	move.b	#$55,-2(a2,d0.w)
+	move.b	#$aa,-1(a2,d0.w)
+	rts
+
+; add the scratch block to the boot checksum d7; the volume flags and
+; the percentage in the boot sector do not count
+
+fx_bootsum:
+	move.l	a2,a0
+	moveq.l	#0,d4
+	move.w	BlockSize(a4),d4
+	subq.w	#1,d4
+	moveq.l	#0,d3
+	moveq.l	#0,d1
+fx_sum:
+	move.b	(a0)+,d1
+	tst.w	d2
+	bne	fx_sadd
+	cmp.w	#106,d3
+	beq	fx_snext
+	cmp.w	#107,d3
+	beq	fx_snext
+	cmp.w	#112,d3
+	beq	fx_snext
+fx_sadd:
+	ror.l	#1,d7
+	add.l	d1,d7
+fx_snext:
+	addq.w	#1,d3
+	dbf	d4,fx_sum
+	rts
+
+fx_oem:
+	dc.b	"EXFAT   "
+
 ;--- update disk date --------------------------------------
 ; -> BOOL ok;
 
@@ -4711,12 +5293,12 @@ SerializeDisk:
 	movem.l	d2/a2,-(sp)
 	bsr	CheckInhibited
 	move.l	d0,d2
-	beq.s	sdi_end
+	beq	sdi_end
 
 	moveq.l	#FALSE,d2
 	move.l	DosType(a4),d0
 	cmp.l	DiskType(a4),d0
-	bne.s	sdi_ndos
+	bne	sdi_ndos
 
 	bsr	TouchBootBlock		;set serial
 	move.l	RootCluster(a4),d0
@@ -4730,16 +5312,16 @@ sdi_loop:
 	bsr	ReadXMSDE
 	addq.l	#8,sp
 	tst.w	d0
-	beq.s	sdi_update		;end of root dir,..
+	beq	sdi_update		;end of root dir,..
 
 	move.b	(a2),d0
-	beq.s	sdi_update		;..no Disk name
+	beq	sdi_update		;..no Disk name
 
 	cmp.b	#MSDEB_DELETED,d0
-	beq.s	sdi_loop		;skip deleted and..
+	beq	sdi_loop		;skip deleted and..
 
 	btst	#3,MSDE_Flags(a2)
-	beq.s	sdi_loop		;..normal entries
+	beq	sdi_loop		;..normal entries
 
 	move.l	SerialNum(a4),d0	;put new date/time..
 	swap	d0
@@ -4761,7 +5343,7 @@ sdi_end:
 
 sdi_ndos:
 	move.w	#225,ErrorNum(a4)
-	bra.s	sdi_end
+	bra	sdi_end
 
 ;*** Block cache *******************************************
 ;--- set parameters ----------------------------------------
@@ -4771,21 +5353,21 @@ CacheSet:
 CacheResize:
 	moveq.l	#0,d0
 	move.w	NumBuffers(a4),d0	;# buffers..
-	bgt.s	crs_1
+	bgt	crs_1
 
 	moveq.l	#1,d0			;at least 1
 	move.w	d0,NumBuffers(a4)
 crs_1:
 	moveq.l	#0,d1
 	move.l	ClusterBlocks(a4),d1
-	beq.s	crs_end			;Geometry not yet known
+	beq	crs_end			;Geometry not yet known
 
 	add.l	d1,d0
 	subq.l	#1,d0			;..round up to..
 	divu.w	d1,d0
 	moveq.l	#3,d1
 	cmp.w	d1,d0
-	bcc.s	crs_2
+	bcc	crs_2
 
 	move.w	d1,d0			;..at least 3 (see MoveXMSDE())..
 crs_2:
@@ -9469,29 +10051,29 @@ mxms_1:
 	move.l	(a0)+,d4		;target Block #
 	move.w	(a0),d5			;target Offset
 	cmp.w	d3,d5
-	bne	mxms_2
+	bne.s	mxms_2
 
 	cmp.l	d2,d4
-	beq	mxms_skip		;already there
+	beq.w	mxms_skip		;already there
 mxms_2:
 	move.l	d2,d0
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a2
 	tst.l	d0
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	BlockChanged
 	add.w	d3,a2			;&source
 mxms_block:
 	move.l	d4,d0
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a3
 	tst.l	d0
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	BlockChanged
 	add.w	d5,a3			;&target
@@ -9501,47 +10083,47 @@ mxms_eloop:
 	move.l	(a2)+,(a3)+		;move 1 entry
 	move.l	(a2)+,(a3)+
 	subq.w	#1,d0
-	bgt	mxms_eloop
+	bgt.s	mxms_eloop
 
 	move.b	#MSDEB_DELETED,-MSDE_Sizeof(a2)	;free old entry
 	move.l	8(a5),a0
 	cmp.w	XMSDE_Offset(a0),d3
-	bne	mxms_3
+	bne.s	mxms_3
 
 	cmp.l	XMSDE_Key(a0),d2
-	beq	mxms_ready		;all done
+	beq.s	mxms_ready		;all done
 mxms_3:
 	add.w	#MSDE_Sizeof,d3
 	cmp.w	BlockSize(a4),d3
-	bcs	mxms_4			;source: go on in same..
+	bcs.s	mxms_4			;source: go on in same..
 
 	moveq.l	#0,d3
 	move.l	d2,d0
 	bsr	NextBlock
 	move.l	d0,d2
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a2			;..or next block
 	tst.l	d0
-	beq	mxms_end
+	beq.w	mxms_end
 
 	bsr	BlockChanged
 mxms_4:
 	add.w	#MSDE_Sizeof,d5
 	cmp.w	BlockSize(a4),d5
-	bcs	mxms_entry		;target: go on in same..
+	bcs.s	mxms_entry		;target: go on in same..
 
 	moveq.l	#0,d5
 	move.l	d4,d0
 	bsr	NextBlock
 	move.l	d0,d4
-	bra	mxms_block		;..or next block
+	bra.s	mxms_block		;..or next block
 
 mxms_skip:
 	move.l	XMSDE_Key(a2),d4
 	move.w	XMSDE_Offset(a2),d5
-	bra	mxms_cont
+	bra.s	mxms_cont
 
 mxms_ready:
 	move.l	8(a5),a2		;&XMSDE
@@ -9550,7 +10132,7 @@ mxms_ready:
 	move.l	d4,XMSDE_Key(a2)
 	move.w	d5,XMSDE_Offset(a2)	;new position
 	tst.l	XMSDE_ExtKey(a2)
-	beq	mxms_5
+	beq.s	mxms_5
 
 	move.l	12(a5),a0
 	move.l	(a0)+,XMSDE_ExtKey(a2)
@@ -9949,7 +10531,7 @@ rxms_end:
 
 rxms_error:
 	moveq.l	#0,d0
-	bra	rxms_end
+	bra.s	rxms_end
 
 ;- - the long name from the units of all extended entries - -
 
