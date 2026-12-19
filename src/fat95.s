@@ -8826,7 +8826,9 @@ lob_readentry:
 	move.w	LOB_FROM+4(a5),d3
 	move.l	a2,-(sp)
 	pea	LOB_FROM(a5)
-	bsr	ReadXMSDE
+	cmp.w	#-2,FATType(a4)
+	beq	lob_readx
+	bsr	ReadXMSDEf
 	addq.w	#8,sp
 	tst.w	d0
 	beq.w	lob_ready		;read error
@@ -8837,8 +8839,6 @@ lob_readentry:
 	cmp.b	#MSDEB_DELETED,d0
 	beq.w	lob_nomatch
 
-	cmp.w	#-2,FATType(a4)
-	beq	lob_checkX		;exFAT dirs are not densified
 	tst.l	d4			;in write mode do densify..
 	bmi.s	lob_check
 
@@ -8853,6 +8853,19 @@ lob_move:
 	bsr	MoveXMSDE		;..target dir
 	addq.l	#8,sp
 	bra.s	lob_check
+
+; exFAT entry: exFAT dirs are not densified
+lob_readx:
+	bsr	ReadXMSDEx
+	addq.w	#8,sp
+	tst.w	d0
+	beq	lob_ready		;read error
+	move.b	(a2),d0
+	beq	lob_done		;end of dir
+	cmp.b	#MSDEB_DELETED,d0
+	beq	lob_nomatch
+	bra	lob_checkX
+
 lob_isopt:
 	move.l	LOB_FROM(a5),LOB_TO(a5)
 	move.w	LOB_FROM+4(a5),LOB_TO+4(a5)
@@ -10792,6 +10805,7 @@ RXU_BUF		= -8*13*2
 ReadXMSDE:
 	cmp.w	#-2,FATType(a4)
 	beq	ReadXMSDEx
+ReadXMSDEf:				;FAT only
 	link.w	a5,#RXU_BUF
 	movem.l	d2-d5/a2-a3,-(sp)
 	move.l	12(a5),a3		;&target
