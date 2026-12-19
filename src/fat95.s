@@ -12879,6 +12879,31 @@ ebb_end:
 	movem.l	(sp)+,d2-d3
 	rts
 
+;--- is a cluster in use -----------------------------------
+; d0 <- cluster #; d0 -> 0 if free, else 1 (an unreadable map counts as used)
+
+ExClusterUsed:
+	movem.l	d1-d2/a0-a1,-(sp)
+	subq.l	#2,d0
+	move.l	d0,d2
+	lsr.l	#3,d0
+	bsr	ExBitmapByte
+	tst.l	d0
+	beq	ecu_used
+	move.l	d0,a1
+	moveq.l	#7,d1
+	and.l	d2,d1
+	moveq.l	#1,d0
+	btst	d1,(a1)
+	bne	ecu_end
+	moveq.l	#0,d0
+	bra	ecu_end
+ecu_used:
+	moveq.l	#1,d0
+ecu_end:
+	movem.l	(sp)+,d1-d2/a0-a1
+	rts
+
 ;--- take the first free cluster of a range ----------------
 ; d2 <- first bit index, d3 <- end bit index (exclusive);
 ; d0 -> bit index (now set) or -1 if the range is full or -2 on read error
@@ -16304,9 +16329,10 @@ SetComment:
 
 	cmp.w	#-2,FATType(a4)
 	bne	sc_notex
+	cmp.w	#1,d2
+	beq	sc_error		;scandisk knows FAT only
 	cmp.w	#3,d2
-	beq	sc_notex		;"control" works everywhere
-	bra	sc_error		;the others know FAT only
+	bhi	sc_error		;so do file and dir
 sc_notex:
 	subq.w	#1,d2
 	beq.s	sc_scandisk
@@ -16612,7 +16638,13 @@ se_swath:
 	moveq.l	#0,d4			;part start
 se_count:
 	move.l	d2,d0
+	cmp.w	#-2,FATType(a4)
+	bne	se_fat
+	bsr	ExClusterUsed
+	bra	se_test
+se_fat:
 	bsr	GetFATEntry
+se_test:
 	tst.l	d0
 	beq.s	se_free
 
@@ -16653,7 +16685,7 @@ se_flush:
 	move.l	d6,a0
 	bsr	_Write			;use CFA_ERASE_SECTORS
 	cmp.l	d0,d5
-	beq.s	se_swath
+	beq	se_swath
 
 	moveq.l	#2,d0
 	swap	d0
