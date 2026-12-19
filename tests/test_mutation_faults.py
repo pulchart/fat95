@@ -264,8 +264,8 @@ class MutationFaultTests(unittest.TestCase):
                 self.addCleanup(h.close)
                 handle, lock = self.file()
                 h.set("ExecBase", 0x70000)
-                h.trap(0x70000 + C["AllocMem"], lambda: h.result(0x80000))  # the zero buffer
-                h.trap(0x70000 + C["FreeMem"], lambda: h.result(0))
+                h.trap(0x70000 + C["AllocMem"], lambda h=h: h.result(0x80000))  # the zero buffer
+                h.trap(0x70000 + C["FreeMem"], lambda h=h: h.result(0))
                 h.set("FATType", 0xFFFE, 2)
                 h.set("BlockShift", 9, 2)
                 h.mem.w32(lock + C["XL_MSDE"] + C["MSDE_FSize"], size)
@@ -273,15 +273,15 @@ class MutationFaultTests(unittest.TestCase):
                 h.mem.w16(lock + C["XL_MSDE"] + C["MSDE_1L"], 2)
                 h.mem.w8(lock + C["XL_MSDE"] + C["MSDE_unused1"], int(contiguous))
 
-                def put(state):
-                    for field, value in zip(handle_fields, state[:3]):
+                def put(state, h=h, handle=handle, lock=lock):
+                    for field, value in zip(handle_fields, state[:3], strict=True):
                         h.mem.w32(handle + C[field], value)
-                    for field, value in zip(lock_fields, state[3:6]):
+                    for field, value in zip(lock_fields, state[3:6], strict=True):
                         h.mem.w32(lock + C[field], value)
-                    for field, value in zip(valid_fields, state[6:]):
+                    for field, value in zip(valid_fields, state[6:], strict=True):
                         h.mem.w32(lock + C["XL_MSDE"] + C[field], value)
 
-                def state():
+                def state(h=h, handle=handle, lock=lock):
                     return (
                         tuple(h.mem.r32(handle + C[f]) for f in handle_fields)
                         + tuple(h.mem.r32(lock + C[f]) for f in lock_fields)
@@ -290,7 +290,7 @@ class MutationFaultTests(unittest.TestCase):
 
                 calls = []
 
-                def write():
+                def write(calls=calls, h=h, moved=moved, written=written):
                     calls.append(h.cpu.r_reg(0))
                     if moved:
                         put(moved)
@@ -299,7 +299,7 @@ class MutationFaultTests(unittest.TestCase):
 
                 put(before)
                 h.stub("WriteToFile", write)
-                h.stub("NextCluster", lambda: h.result(C["FAT_READ_ERROR"]))
+                h.stub("NextCluster", lambda h=h: h.result(C["FAT_READ_ERROR"]))
                 self.assertEqual(h.run("ExFillGap", a2=handle), 0)
                 self.assertEqual(len(calls), 1)  # the fill reached the write
                 self.assertEqual(h.get("ErrorNum", 2), 225)

@@ -463,7 +463,7 @@ def case_work_names(driver):
             b.shutdown_handler()
             b.close()
         check_tree(image, want)
-        days, minutes, ticks = names.STAMP
+        _days, minutes, ticks = names.STAMP
         with ex.ExFat(image) as v:
             entry = v.walk()["\u0416-attr.txt"]
             assert entry.attrs & 1, entry.attrs
@@ -1150,8 +1150,8 @@ def case_examine64(driver):
 
         def fields(raw):
             name = raw[8 : 8 + raw[8] + 1][1:].decode("latin-1")
-            key, kind = struct.unpack_from(">Ii", raw, 0)
-            prot, entry, size32, blocks32 = struct.unpack_from(">iiII", raw, 116)
+            _key, kind = struct.unpack_from(">Ii", raw, 0)
+            _prot, entry, size32, _blocks32 = struct.unpack_from(">iiII", raw, 116)
             high, low, bhigh, blow = struct.unpack_from(">IIII", raw, 228)
             return {
                 "name": name,
@@ -1180,8 +1180,8 @@ def case_examine64(driver):
             res1, res2, raw, _ = examine64(b, 26410, 0)
             assert (res1, res2) == (0, 211), (res1, res2)
             done(b, handle, hlock)
-            for l in reversed(locks):
-                b.free_lock(l)
+            for lk in reversed(locks):
+                b.free_lock(lk)
             lock, _, locks = b.locate_path("/d")
             res1, res2, raw, fib = examine64(b, 26408, lock)
             assert res1 != 0 and fields(raw)["type"] == 2 and fields(raw)["size"] == 0, fields(raw)
@@ -1198,8 +1198,8 @@ def case_examine64(driver):
             assert seen == {"big.bin": BIG, "small.txt": 10}, seen
             st = b.stat_path("/d/big.bin")
             assert st["size"] == 0xFFFFFFFF, st  # the 32-bit examine still clamps
-            for l in reversed(locks):
-                b.free_lock(l)
+            for lk in reversed(locks):
+                b.free_lock(lk)
         finally:
             b.shutdown_handler()
             b.close()
@@ -1571,7 +1571,9 @@ def case_upcase_checked(driver):
             b.shutdown_handler()
             b.close()
 
-    last_run = lambda w: max(i for i in range(len(w) - 1) if w[i] == 0xFFFF)
+    def last_run(w):
+        return max(i for i in range(len(w) - 1) if w[i] == 0xFFFF)
+
     bad = {
         "empty": lambda w: dict(words=w, length=0),
         "odd": lambda w: dict(words=w, odd=True),
