@@ -4723,6 +4723,112 @@ fmd_cloop:
 
 	rts
 
+	cnop	0,4
+
+;--- boot sector samples for FormatDisk ---------------------
+
+BootSample12:				;FAT12 and FAT16
+	dc.b	$EB,$3C,$90		;branch to boot routine (i80x86-Code)
+	dc.b	"FAT95   "		;System ID
+	dc.b	$00,$02			;bytes/sector (little endian)
+	dc.b	$02			;sectors/cluster
+	dc.b	$01,$00			;# reserved sectors
+	dc.b	$02			;# FAT copies
+	dc.b	$70,$00			;# root dir entries
+	dc.b	$00,$00			;# sectors (if < 65535)
+	dc.b	$F9			;media ID
+	dc.b	$03,$00			;sectors/FAT
+	dc.b	$09,$00			;sectors/track
+	dc.b	$02,$00			;# surfaces
+	dc.b	$00,$00,$00,$00		;# hidden sectors
+	dc.b	$00,$00,$00,$00		;# sectors (if >= 65535)
+	dc.b	$00,$00			;drive #
+	dc.b	$29			;"the next 3 fields are valid"
+	dc.b	$6D,$29,$F4,$0F		;serial #
+	dc.b	"           "		;volume name duplicate
+	dc.b	"FAT12   "		;file system ID
+	dc.b	$FA		;cli
+	dc.b	$31,$C0		;xor ax,ax
+	dc.b	$8E,$D0		;mov ss,ax
+	dc.b	$BC,$00,$7C	;mov sp,0x7c00
+	dc.b	$FB		;sti
+	dc.b	$0E		;push cs
+	dc.b	$1F		;pop ds
+	dc.b	$E8,$00,$00	;call 0xe
+	dc.b	$5E		;pop si
+	dc.b	$83,$C6,$18	;add si,0x18
+	dc.b	$AC		;lodsb
+	dc.b	$84,$C0		;test al,al
+	dc.b	$74,$09		;jz 0x20
+	dc.b	$B4,$0E		;mov ah,0xe
+	dc.b	$BB,$07,$00	;mov bx,0x7
+	dc.b	$CD,$10		;int 0x10
+	dc.b	$EB,$F2		;jmp 0x12
+	dc.b	$31,$C0		;xor ax,ax
+	dc.b	$CD,$16		;int 0x16
+	dc.b	$CD,$19		;int 0x19
+	dc.b	"Not a bootable disk",$0D,$0A
+	dc.b	"Press a key to reboot",$0D,$0A
+	dc.b	0
+	dcb.b	510-(*-BootSample12),0	;unused
+	dc.b	$55,$AA		;"magic number"
+
+BootSample32:				;FAT32
+	dc.b	$EB,$58,$90		;branch to boot routine (i80x86-Code)
+	dc.b	"FAT95   "		;System ID
+	dc.b	$00,$02			;bytes/sector (little endian)
+	dc.b	$08			;sectors/cluster
+	dc.b	$20,$00			;# reserved sectors (32)
+	dc.b	$02			;# FAT copies
+	dc.b	$00,$00			;# root dir entries (0)
+	dc.b	$00,$00			;# sectors if < 65535 (0)
+	dc.b	$F8			;media ID
+	dc.b	$00,$00			;sectors/FAT (0)
+	dc.b	$3F,$00			;sectors/track
+	dc.b	$FF,$00			;# surfaces
+	dc.b	$BD,$04,$7D,$00		;# hidden sectors
+	dc.b	$86,$BB,$7E,$00		;# sectors
+	dc.b	$A7,$1F,$00,$00		;sectors/FAT
+	dc.b	$00,$00			;FAT flags
+	dc.b	$00,$00			;Version #
+	dc.b	$02,$00,$00,$00		;root cluster # (2)
+	dc.b	$01,$00			;Block # FSInfo (1)
+	dc.b	$06,$00			;Block # of boot block duplicate (6)
+	dc.b	$00,$00,$00,$00
+	dc.b	$00,$00,$00,$00
+	dc.b	$00,$00,$00,$00		;12 reserved bytes
+	dc.b	$80,$00			;drive #
+	dc.b	$29			;"the next 3 fields are valid"
+	dc.b	$F2,$18,$35,$14		;serial #
+	dc.b	"           "		;volume name duplicate
+	dc.b	"FAT32   "		;file system ID
+	dc.b	$FA		;cli
+	dc.b	$31,$C0		;xor ax,ax
+	dc.b	$8E,$D0		;mov ss,ax
+	dc.b	$BC,$00,$7C	;mov sp,0x7c00
+	dc.b	$FB		;sti
+	dc.b	$0E		;push cs
+	dc.b	$1F		;pop ds
+	dc.b	$E8,$00,$00	;call 0xe
+	dc.b	$5E		;pop si
+	dc.b	$83,$C6,$18	;add si,0x18
+	dc.b	$AC		;lodsb
+	dc.b	$84,$C0		;test al,al
+	dc.b	$74,$09		;jz 0x20
+	dc.b	$B4,$0E		;mov ah,0xe
+	dc.b	$BB,$07,$00	;mov bx,0x7
+	dc.b	$CD,$10		;int 0x10
+	dc.b	$EB,$F2		;jmp 0x12
+	dc.b	$31,$C0		;xor ax,ax
+	dc.b	$CD,$16		;int 0x16
+	dc.b	$CD,$19		;int 0x19
+	dc.b	"Not a bootable disk",$0D,$0A
+	dc.b	"Press a key to reboot",$0D,$0A
+	dc.b	0
+	dcb.b	510-(*-BootSample32),0	;unused
+	dc.b	$55,$AA		;"magic number"
+	cnop	0,4
+
 ;--- format a volume as exFAT ------------------------------
 ; Layout: boot regions (24 blocks), one FAT, the cluster heap with the
 ; allocation bitmap, the up-case table and the root dir at its start.
@@ -18762,107 +18868,6 @@ _AutoRequest:
 
 ;*** constants and initialzed vars *************************
 
-BootSample12:				;FAT12 and FAT16
-	dc.b	$EB,$3C,$90		;branch to boot routine (i80x86-Code)
-	dc.b	"FAT95   "		;System ID
-	dc.b	$00,$02			;bytes/sector (little endian)
-	dc.b	$02			;sectors/cluster
-	dc.b	$01,$00			;# reserved sectors
-	dc.b	$02			;# FAT copies
-	dc.b	$70,$00			;# root dir entries
-	dc.b	$00,$00			;# sectors (if < 65535)
-	dc.b	$F9			;media ID
-	dc.b	$03,$00			;sectors/FAT
-	dc.b	$09,$00			;sectors/track
-	dc.b	$02,$00			;# surfaces
-	dc.b	$00,$00,$00,$00		;# hidden sectors
-	dc.b	$00,$00,$00,$00		;# sectors (if >= 65535)
-	dc.b	$00,$00			;drive #
-	dc.b	$29			;"the next 3 fields are valid"
-	dc.b	$6D,$29,$F4,$0F		;serial #
-	dc.b	"           "		;volume name duplicate
-	dc.b	"FAT12   "		;file system ID
-	dc.b	$FA		;cli
-	dc.b	$31,$C0		;xor ax,ax
-	dc.b	$8E,$D0		;mov ss,ax
-	dc.b	$BC,$00,$7C	;mov sp,0x7c00
-	dc.b	$FB		;sti
-	dc.b	$0E		;push cs
-	dc.b	$1F		;pop ds
-	dc.b	$E8,$00,$00	;call 0xe
-	dc.b	$5E		;pop si
-	dc.b	$83,$C6,$18	;add si,0x18
-	dc.b	$AC		;lodsb
-	dc.b	$84,$C0		;test al,al
-	dc.b	$74,$09		;jz 0x20
-	dc.b	$B4,$0E		;mov ah,0xe
-	dc.b	$BB,$07,$00	;mov bx,0x7
-	dc.b	$CD,$10		;int 0x10
-	dc.b	$EB,$F2		;jmp 0x12
-	dc.b	$31,$C0		;xor ax,ax
-	dc.b	$CD,$16		;int 0x16
-	dc.b	$CD,$19		;int 0x19
-	dc.b	"Not a bootable disk",$0D,$0A
-	dc.b	"Press a key to reboot",$0D,$0A
-	dc.b	0
-	dcb.b	510-(*-BootSample12),0	;unused
-	dc.b	$55,$AA		;"magic number"
-
-BootSample32:				;FAT32
-	dc.b	$EB,$58,$90		;branch to boot routine (i80x86-Code)
-	dc.b	"FAT95   "		;System ID
-	dc.b	$00,$02			;bytes/sector (little endian)
-	dc.b	$08			;sectors/cluster
-	dc.b	$20,$00			;# reserved sectors (32)
-	dc.b	$02			;# FAT copies
-	dc.b	$00,$00			;# root dir entries (0)
-	dc.b	$00,$00			;# sectors if < 65535 (0)
-	dc.b	$F8			;media ID
-	dc.b	$00,$00			;sectors/FAT (0)
-	dc.b	$3F,$00			;sectors/track
-	dc.b	$FF,$00			;# surfaces
-	dc.b	$BD,$04,$7D,$00		;# hidden sectors
-	dc.b	$86,$BB,$7E,$00		;# sectors
-	dc.b	$A7,$1F,$00,$00		;sectors/FAT
-	dc.b	$00,$00			;FAT flags
-	dc.b	$00,$00			;Version #
-	dc.b	$02,$00,$00,$00		;root cluster # (2)
-	dc.b	$01,$00			;Block # FSInfo (1)
-	dc.b	$06,$00			;Block # of boot block duplicate (6)
-	dc.b	$00,$00,$00,$00
-	dc.b	$00,$00,$00,$00
-	dc.b	$00,$00,$00,$00		;12 reserved bytes
-	dc.b	$80,$00			;drive #
-	dc.b	$29			;"the next 3 fields are valid"
-	dc.b	$F2,$18,$35,$14		;serial #
-	dc.b	"           "		;volume name duplicate
-	dc.b	"FAT32   "		;file system ID
-	dc.b	$FA		;cli
-	dc.b	$31,$C0		;xor ax,ax
-	dc.b	$8E,$D0		;mov ss,ax
-	dc.b	$BC,$00,$7C	;mov sp,0x7c00
-	dc.b	$FB		;sti
-	dc.b	$0E		;push cs
-	dc.b	$1F		;pop ds
-	dc.b	$E8,$00,$00	;call 0xe
-	dc.b	$5E		;pop si
-	dc.b	$83,$C6,$18	;add si,0x18
-	dc.b	$AC		;lodsb
-	dc.b	$84,$C0		;test al,al
-	dc.b	$74,$09		;jz 0x20
-	dc.b	$B4,$0E		;mov ah,0xe
-	dc.b	$BB,$07,$00	;mov bx,0x7
-	dc.b	$CD,$10		;int 0x10
-	dc.b	$EB,$F2		;jmp 0x12
-	dc.b	$31,$C0		;xor ax,ax
-	dc.b	$CD,$16		;int 0x16
-	dc.b	$CD,$19		;int 0x19
-	dc.b	"Not a bootable disk",$0D,$0A
-	dc.b	"Press a key to reboot",$0D,$0A
-	dc.b	0
-	dcb.b	510-(*-BootSample32),0	;unused
-	dc.b	$55,$AA		;"magic number"
-	cnop	0,4
 
 ;--- Text for den Nutzer -----------------------------------
 
