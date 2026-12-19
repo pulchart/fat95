@@ -23,11 +23,11 @@ def payload(size, seed):
     return random.Random(seed).randbytes(size)
 
 
-def bridge(image, driver, control=None):
-    """The handler on an exFAT image; control="n%" for the cases that write names with %."""
+def bridge(image, driver, control="", startup="", dostype=0x46415400):
+    """The handler on an exFAT image, mounted with Control startup and control; "n%" for the cases that write names with %."""
     total = image.stat().st_size // 512
     volume = SimpleNamespace(total_sectors=total, fat_bits=0)
-    return RawFatBridge(image, driver, volume=volume, control=control)
+    return RawFatBridge(image, driver, volume=volume, startup=startup + control, dostype=dostype)
 
 
 def listing(b, path):
@@ -915,6 +915,53 @@ def format_exfat(image, driver, name="FMTEXFAT"):
         raise
 
 
+def disk_type(b):
+    """id_DiskType from ACTION_DISK_INFO."""
+    info = b.vh.alloc.alloc_memory(36, label="InfoData")
+    b.mem.w_block(info.addr, bytes(36))
+    b.launcher.send_disk_info(b.state, info.addr)
+    assert b._run_until_replies()[-1][2] != 0, b.last_reply
+    return b.mem.r32(info.addr + 24).to_bytes(4, "big")
+
+
+def case_exfat_off(driver):
+    """exFAT mounts by default with either DosType; under Control -e an exFAT volume is no DOS disk and Format with DosType EXF fails with 236, not implemented, and writes nothing."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "off.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "OFF") as v:
+            v.add_file("A.TXT", b"x")
+        exf = DOSTYPE_EXFAT
+        for startup, dostype, want in (
+            ("", 0x46415400, b"DOS\0"),
+            ("-e", 0x46415400, b"NDOS"),
+            ("-e+e", 0x46415400, b"DOS\0"),
+            ("", exf, b"DOS\0"),
+            ("-e", exf, b"NDOS"),
+        ):
+            b = bridge(image, driver, startup=startup, dostype=dostype)
+            try:
+                assert disk_type(b) == want, (startup, hex(dostype), disk_type(b))
+            finally:
+                b.shutdown_handler()
+                b.close()
+        blank = Path(d) / "blank.img"
+        blank.write_bytes(bytes(8 * 1024 * 1024))
+        b = bridge(blank, driver, startup="-e")
+        try:
+            b.launcher.send_inhibit(b.state, True)
+            b._run_until_replies()
+            _, bname = b.launcher.alloc_bstr("NOEXFAT", label="FormatVolName")
+            b.launcher.send_format(b.state, bname, DOSTYPE_EXFAT)
+            reply = b._run_until_replies(max_iters=4000, cycles=2_000_000)[-1]
+            assert reply[2:4] == (0, 236), reply
+            b.launcher.send_inhibit(b.state, False)
+            b._run_until_replies()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        assert blank.read_bytes() == bytes(8 * 1024 * 1024)
+
+
 def case_unlabelled(driver):
     """A volume formatted without a label mounts under the serial-number name and can be labelled."""
     import re
@@ -1677,6 +1724,7 @@ def case_upcase_missing(driver):
 
 CASES = [
     case_mount_and_read,
+    case_exfat_off,
     case_escape_modes,
     case_free_space,
     case_large_file,
