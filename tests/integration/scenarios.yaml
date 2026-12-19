@@ -298,3 +298,13 @@ scenarios:
     limit: 3600
     fast: true
     request: true
+  stress_exfat:
+    doc: "FileSystemStressTest on an MBR exFAT partition: two writers, large files, volume filled"
+    medium: ide
+    layout: {fs: exfat, table: 0x07, sectors: 262144}
+    steps: [mount, stressdir, snap, stress, fill, stressend]
+    checks: stress
+    stress: {small: 2M, large: 64M, max: 3000000}
+    limit: 3600
+    fast: true
+    request: true

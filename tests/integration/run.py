@@ -285,11 +285,16 @@ class Result:
 
     def image_free(self):
         """Free clusters on the image, None when fsck finds errors."""
-        part = self.d / "check.img"
-        sh("dd", "if=%s" % self.image, "of=%s" % part, "bs=1M", "skip=%d" % (self.start * 512),
-           "iflag=skip_bytes", "conv=sparse", "status=none")  # fmt: skip
-        r = subprocess.run(["fsck.fat", "-n", "-v", str(part)], capture_output=True, text=True)
-        part.unlink()
+        with self.partition().open("rb") as f:
+            exfat = f.read(11)[3:] == b"EXFAT   "
+        if exfat:
+            if not self.fsck_exfat():
+                return None
+            with self._exfat() as v:
+                return v.free_clusters()
+        r = subprocess.run(
+            ["fsck.fat", "-n", "-v", str(self.partition())], capture_output=True, text=True
+        )
         if r.returncode:
             return None
         used, total = r.stdout.rsplit(" clusters", 1)[0].rsplit(" ", 1)[1].split("/")

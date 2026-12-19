@@ -20,7 +20,7 @@ make test-integration IT_OS=3.2.3-a1200 IT="--scenario stress_fat12"   # a stres
 tests/integration/run.py --list                      # scenarios, the OSes they run on, description
 ```
 
-`make test-integration` builds `smoke`, `noreq` and `nodisk` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only. `stress_fat16` and `stress_fat32` run in a manual CI run with `stress` set, started by the repository owner, each in its own job, with FileSystemStressTest kept in the Actions cache.
+`make test-integration` builds `smoke`, `noreq` and `nodisk` first and mounts the repository and the run directory at the same paths. A `stress_` scenario fetches FileSystemStressTest 1.2 from Aminet (disk/misc) once into `build/fsst`, checked against its SHA-256. `make` with `PTABLE` puts ptable.library into `dist/libs`. Exit code 0 when every scenario passes. Each run gets a new directory under `build/integration`, or `IT_WORK`. CI runs `aros` and `apolloos` only. `stress_fat16`, `stress_fat32` and `stress_exfat` run in a manual CI run with `stress` set, started by the repository owner, each in its own job, with FileSystemStressTest kept in the Actions cache.
 
 In an image, as in CI:
 
@@ -82,6 +82,7 @@ Optional parameters: `work` (`build/integration`, for run.py alone), `winuae` (`
 | `stress_fat12` | AmigaOS | PC 720K floppy: FileSystemStressTest as below |
 | `stress_fat16` | all | MBR FAT16 partition, 128 MiB, 68040 with JIT: two FileSystemStressTest writers with small files in one directory at once, then large files, then the volume filled; every file validated and removed, the directory empty, fsck clean, the handler's free clusters equal to the image's |
 | `stress_fat32` | all | the same on FAT32 with 512-byte clusters |
+| `stress_exfat` | all | the same on exFAT, fsck.exfat clean and the free clusters equal to the allocation bitmap |
 | `names` | all | FAT16 with long names outside the code page (`fatnames.py`), among them an emoji, a `^` and a czech name: each listed with its `^` escapes, typed back (an escape in lower case too), copied, renamed and created; `Delete a^880.txt` leaves `a880.txt`; the image checked by name and contents, fsck clean |
 | `names_pct` | all | the same names with `Control +n%`: listed with `%` escapes, `^` plain; where `Type` reads `%` as a pattern (AmigaOS) `a%880.txt` finds `a880.txt` and `a'%880.txt` the file |
 | `names_off` | all | the same names with `Control -n`: `_` for every character outside the code page, an emoji as one |

@@ -282,12 +282,18 @@ jobs:
           - os: aros
             image: ghcr.io/pulchart/amiga-winuae-aros:latest
             stress: stress_fat32
+          - os: aros
+            image: ghcr.io/pulchart/amiga-winuae-aros:latest
+            stress: stress_exfat
           - os: apolloos
             image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
             stress: stress_fat16
           - os: apolloos
             image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
             stress: stress_fat32
+          - os: apolloos
+            image: ghcr.io/pulchart/amiga-winuae-apolloos:latest
+            stress: stress_exfat
     steps: *integration-steps
 
   # the release archive from the build job's output, checked against it
