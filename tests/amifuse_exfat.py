@@ -30,6 +30,77 @@ def bridge(image, driver, control="", startup="", dostype=0x46415400):
     return RawFatBridge(image, driver, volume=volume, startup=startup + control, dostype=dostype)
 
 
+def dos(b, kind, *args):
+    """Send a DOS packet and return (res1, res2)."""
+    return b._answer(b.launcher.send_packet(b.state, kind, list(args)), f"packet {kind}")
+
+
+def bstr(b, text):
+    """A BSTR in emulated memory, as a BPTR; text is bytes or a str."""
+    data = text if isinstance(text, bytes) else text.encode("latin-1")
+    mem = b.vh.alloc.alloc_memory(len(data) + 4, label="bstr")
+    b.mem.w_block(mem.addr, bytes([len(data)]) + data + b"\0")
+    return mem.addr >> 2
+
+
+def parse_fib(raw):
+    """Protection, date, comment and owner of a FileInfoBlock."""
+    prot, size = struct.unpack_from(">I4xI", raw, 116)
+    days, mins, ticks = struct.unpack_from(">3I", raw, 132)
+    uid, gid = struct.unpack_from(">HH", raw, 224)
+    return {
+        "prot": prot,
+        "size": size,
+        "date": (days, mins, ticks),
+        "comment": raw[145 : 145 + raw[144]],
+        "owner": (uid, gid),
+    }
+
+
+def examine(b, path):
+    """ACTION_EXAMINE_OBJECT on a path, parsed with parse_fib."""
+    lock, err = b.locate(0, path)
+    assert lock, (path, err)
+    fib = b.vh.alloc.alloc_memory(260, label="FIB")
+    b.mem.w_block(fib.addr, b"\xa5" * 260)
+    try:
+        res = dos(b, 23, lock, fib.addr >> 2)  # ACTION_EXAMINE_OBJECT
+        assert res[0], (path, res)
+        return parse_fib(bytes(b.mem.r_block(fib.addr, 260)))
+    finally:
+        b.free_lock(lock)
+
+
+def exall(b, path=""):
+    """ACTION_EXAMINE_ALL with ED_OWNER on a directory: name -> protection, date, comment, owner."""
+    lock, err = b.locate(0, path)
+    assert lock or not path, (path, err)
+    buf = b.vh.alloc.alloc_memory(8192, label="ExAll")
+    control = b.vh.alloc.alloc_memory(16, label="ExAllControl")
+    b.mem.w_block(control.addr, bytes(16))
+    out = {}
+    try:
+        while True:
+            res = dos(b, 1033, lock, buf.addr, 8192, 7, control.addr)  # ED_OWNER
+            entry = buf.addr if b.mem.r32(control.addr) else 0
+            while entry:
+                name = b.mem.r_cstr(b.mem.r32(entry + 4))
+                comment = b.mem.r32(entry + 32)
+                out[name] = {
+                    "prot": b.mem.r32(entry + 16),
+                    "date": tuple(b.mem.r32(entry + o) for o in (20, 24, 28)),
+                    "comment": b.mem.r_cstr(comment).encode("latin-1") if comment else b"",
+                    "owner": (b.mem.r16(entry + 36), b.mem.r16(entry + 38)),
+                }
+                entry = b.mem.r32(entry)
+            if not res[0]:
+                assert res[1] == 232, res  # ERROR_NO_MORE_ENTRIES
+                return out
+    finally:
+        if lock:
+            b.free_lock(lock)
+
+
 def listing(b, path):
     return {e["name"]: (e["dir_type"] > 0, e["size"]) for e in b.list_dir_path(path)}
 
@@ -1140,6 +1211,40 @@ def case_attributes(driver):
             ), hex(entry.mtime)
 
 
+def case_ticks(driver):
+    """The change time keeps its ticks through LastModified10msIncrement; both 10 ms increments survive other changes and a rename."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "ticks.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "TICKS") as v:
+            v.add_file("T.TXT", b"ticks")
+            v.add_file("C.TXT", b"kept", ten_ms=(123, 45))
+        b = bridge(image, driver)
+        try:
+            stamp = b.vh.alloc.alloc_memory(12, label="stamp")
+            for offset, value in ((0, 17000), (4, 60 * 13 + 7), (8, 50 * 21 + 37)):
+                b.mem.w32(stamp.addr + offset, value)
+            okay(dos(b, 34, 0, 0, bstr(b, "T.TXT"), stamp.addr))  # ACTION_SET_DATE
+            assert examine(b, "T.TXT")["date"] == (17000, 60 * 13 + 7, 50 * 21 + 37)
+            assert exall(b)["T.TXT"]["date"] == (17000, 60 * 13 + 7, 50 * 21 + 37)
+            okay(dos(b, 21, 0, 0, bstr(b, "C.TXT"), 5))  # ACTION_SET_PROTECT
+            assert examine(b, "C.TXT")["date"][2] % 100 == 45 // 2
+            okay(b.rename_object(0, "T.TXT", 0, "Renamed.TXT"))
+            b.put("/NEW.TXT", b"new")
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            renamed = tree["Renamed.TXT"]
+            assert renamed.mtime & 0xFFFF == (13 << 11 | 7 << 5 | 21 // 2), hex(renamed.mtime)
+            assert renamed.ten_ms[1] == 2 * 37 + 100, renamed.ten_ms
+            assert tree["C.TXT"].ten_ms == (123, 45), tree["C.TXT"].ten_ms
+            assert max(tree["NEW.TXT"].ten_ms) <= 199, tree["NEW.TXT"].ten_ms
+
+
 def case_erase(driver):
     """!erase zeroes the free clusters and keeps the files; !scandisk, !file and !dir are refused."""
     keep = payload(30000, 7)
@@ -1843,6 +1948,7 @@ CASES = [
     case_write_4k_sectors,
     case_disk_full,
     case_attributes,
+    case_ticks,
     case_erase,
     case_contiguous_dir,
     case_rename_dir,

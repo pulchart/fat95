@@ -416,6 +416,7 @@ exFAT is experimental and on by default. Control `-e` turns it off; an exFAT vol
 * Reading, writing, creating, deleting, renaming, directories, relabeling
 * Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
 * Entries fat95 does not know, such as vendor extensions, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
+* Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
 * Files above 4 GBytes (see below)
 * Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
 * Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
