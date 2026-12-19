@@ -414,6 +414,7 @@ exFAT is experimental and on by default. Control `-e` turns it off; an exFAT vol
 **Works**
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
+* Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
 * Files above 4 GBytes (see below)
 * Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
 * Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
@@ -425,14 +426,13 @@ exFAT is experimental and on by default. Control `-e` turns it off; an exFAT vol
 * ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64 and ACTION_GET_FILE_SIZE64 (8001 to 8004) reach every position and size exactly. They work on exFAT only.
 * ACTION_EXAMINE_OBJECT64, ACTION_EXAMINE_NEXT64 and ACTION_EXAMINE_FH64 (26408 to 26410, the MorphOS and AROS packets) return the full size. They work on exFAT only.
 
-**Limits**
+**Not covered**
 
-* `!scandisk`, `!file` and `!dir` do not work (see Special Features).
-* Only the active FAT is kept current, a second FAT (TexFAT) is not.
-* Names have up to 104 characters, escapes included (see Features).
-* Time stamps are local time, the time zone fields are ignored and written as not valid.
-* The backup boot sector is not updated.
-* A volume whose up-case table is missing, unreadable or malformed mounts read only.
+The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them. The backup boot sector is not updated, and on a volume with a second FAT (TexFAT) only the active FAT is kept current.
+
+A file or directory can carry entries fat95 does not know, such as vendor extensions. It is shown and read as usual, but a rename drops those entries, and a delete leaves the clusters of a vendor allocation entry in use.
+
+Names have up to 104 characters, escapes included (see Features). Time stamps are local time, the time zone fields are ignored and written as not valid. A volume whose up-case table is missing, unreadable or malformed mounts read only. `!scandisk`, `!file` and `!dir` do not work (see Special Features).
 
 The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 
