@@ -29,7 +29,7 @@ class RawFatBridge(HandlerBridge):
     def __init__(self, image, driver, **kwargs):
         self.expect_managed = kwargs.pop("expect_managed", False)
         control = kwargs.pop("control", None)
-        volume = inspect_image(image)
+        volume = kwargs.pop("volume", None) or inspect_image(image)
         sectors = volume.total_sectors
         heads, spt = (2, 9 if sectors == 1440 else 18) if sectors in (1440, 2880) else (1, 1)
         geometry = ADFInfo(
