@@ -141,11 +141,18 @@ The smallest complete test in the suite, kept as the worked example.
 
 #### `test_exfat_upcase.py`
 
-exFAT up-case table: units beyond the kept range come from the disk.
+exFAT up-case table: loaded into memory at mount, names hash and compare through it.
 
 | test | what it guards |
 |---|---|
-| `test_upper_case_beyond_the_kept_range_comes_from_the_disk` | ExUpperUnit maps units from 512 through the table on the disk, plain entries and FFFF skip runs, and keeps every other register. |
+| `test_every_unit_folds_through_the_table_in_memory` | After ExLoadUpper every unit maps as the table says, from 512 too, without reading the disk; registers are kept. |
+| `test_runs_and_skipped_units_map_as_the_table_says` | Runs of every unit and of every second unit, single units and the units a run skips map exactly as the table says. |
+| `test_unmount_frees_what_the_mount_allocated` | ExFreeUpper gives back the block ExLoadUpper allocated, with its size, once. |
+| `test_without_memory_the_rules_fold` | When the table does not fit in memory none is kept and the built-in rules fold. |
+| `test_an_unreadable_table_is_not_kept` | A read error on the table leaves no table in memory. |
+| `test_both_valid_endings_are_taken` | A table may end in an FFFF run up to the last unit or with the literal mapping FFFF of unit FFFF; both are kept and fold. |
+| `test_malformed_tables_are_not_used` | An empty, odd, cut, overlong or overshooting table, a wrong TableChecksum or other ASCII mappings leave no table: the built-in rules fold. |
+| `test_exfat_names_compare_through_the_table_and_fat_names_through_the_rules` | On exFAT two names are the same exactly when the volume's table folds them alike; FAT keeps the built-in rules. |
 
 #### `test_format.py`
 

@@ -431,6 +431,7 @@ An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partit
 * Names have up to 104 characters, escapes included (see Features).
 * Time stamps are local time, the time zone fields are ignored and written as not valid.
 * The backup boot sector is not updated.
+* A volume whose up-case table is missing, unreadable or malformed mounts read only.
 
 The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 

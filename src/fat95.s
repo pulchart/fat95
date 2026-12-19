@@ -1783,6 +1783,11 @@ a1023_free:
 	bne.s	a1023_end		;I/O failure still blocks writes
 	btst	#1,PhysFlags+1(a4)
 	beq.s	a1023_end
+	cmp.w	#-2,FATType(a4)
+	bne.s	a1023_rw
+	tst.l	ExUpper(a4)
+	beq.s	a1023_end		;exFAT without its up-case table
+a1023_rw:
 
 	moveq.l	#ID_WRITE_PROT,d0
 	moveq.l	#ID_VALIDATED,d1
@@ -4998,6 +5003,13 @@ fx_emit:
 	addq.l	#1,d3
 	bra	fx_gen
 fx_gdone:
+	move.l	#$10000,d0
+	sub.l	d3,d0
+	beq	fx_gend
+	move.w	#$ffff,(a3)+		;identity run up to the last unit
+	ror.w	#8,d0
+	move.w	d0,(a3)+
+fx_gend:
 	move.l	a3,d0
 	sub.l	FX_UPBUF(a5),d0
 	move.l	d0,FX_UPLEN(a5)
@@ -8814,7 +8826,7 @@ lob_readentry:
 	beq.w	lob_nomatch
 
 	cmp.w	#-2,FATType(a4)
-	beq	lob_check		;exFAT dirs are not densified
+	beq	lob_checkX		;exFAT dirs are not densified
 	tst.l	d4			;in write mode do densify..
 	bmi.s	lob_check
 
@@ -8835,62 +8847,68 @@ lob_isopt:
 
 ;- - evaluate entry  - - - - - - - - - - - - - - - - - - - -
 
-lob_check:
+; NameMatch suffix: long name compare, units through ExSameRest<suffix>
+
+NameMatch	macro
+lob_check\1:
 	btst	#3,MSDE_Flags(a2)
 	bne.w	lob_nomatch		;ignore disk name
 
 	lea	XMSDE_FullName(a2),a0	;&long name..
 	move.b	(a0),d2
-	beq.s	lob_oldstyle		;..not available
+	beq.s	lob_oldstyle\1		;..not available
 
 	move.l	LOB_NAME(a5),a1		;&desired name..
 	move.b	#$df,d2			;long name present
-lob_cfull:
+lob_cfull\1:
 	move.b	(a1)+,d1
-	beq.s	lob_cf1
+	beq.s	lob_cf1\1
 
 	cmp.b	#'/',d1			;..may contain further components
-	beq.s	lob_cf1
+	beq.s	lob_cf1\1
 
 	move.b	(a0)+,d0
-	beq.s	lob_cdend
+	beq.s	lob_cdend\1
 
 	cmp.b	d0,d1
-	beq.s	lob_cfull
+	beq.s	lob_cfull\1
 	or.b	#$20,d0
 	or.b	#$20,d1
 	cmp.b	d0,d1
-	bne	lob_cother
+	bne	lob_cother\1
 	cmp.b	#'a',d0
-	bcs	lob_cother
+	bcs	lob_cother\1
 	cmp.b	#'z',d0
-	bls.s	lob_cfull		;ASCII letter in the other case
-lob_cother:
+	bls.s	lob_cfull\1		;ASCII letter in the other case
+lob_cother\1:
 	tst.b	d0
-	bmi	lob_cunits
+	bmi	lob_cunits\1
 	tst.b	d1
-	bmi	lob_cunits
+	bmi	lob_cunits\1
 	move.b	-1(a0),d0		;the disk byte before or.b, for ^ and @
 	cmp.b	EscChar(a4),d0
-	beq	lob_cunits
+	beq	lob_cunits\1
 	tst.b	LOB_ESC(a5)
-	beq	lob_oldstyle		;plain ASCII differs
-lob_cunits:
+	beq	lob_oldstyle\1		;plain ASCII differs
+lob_cunits\1:
 	movem.l	a2/a6,-(sp)
 	lea	XMSDE_FullName(a2),a2	;start of the disk name
 	move.l	LOB_NAME(a5),a6		;the wanted name component
-	bsr	ExSameRest		;escapes, characters from $80
+	bsr	ExSameRest\1		;escapes, characters from $80
 	movem.l	(sp)+,a2/a6
 	tst.l	d0
-	bne	lob_chit
-	bra	lob_oldstyle
-lob_cdend:
+	bne	lob_chit\1
+	bra	lob_oldstyle\1
+lob_cdend\1:
 	tst.b	LOB_ESC(a5)
-	bne	lob_cunits		;the wanted name may hold a %% for a %
-	bra	lob_oldstyle
-lob_cf1:
+	bne	lob_cunits\1		;the wanted name may hold a %% for a %
+	bra	lob_oldstyle\1
+lob_cf1\1:
 	tst.b	(a0)
-	beq.s	lob_chit		;long name fits
+	beq.s	lob_chit\1		;long name fits
+	endm
+
+	NameMatch
 
 lob_oldstyle:
 	move.l	a2,a0			;MSDE_Name
@@ -9158,6 +9176,14 @@ lex_clear:
 	move.l	d0,XMSDE_ExtKey(a2)
 	move.w	d1,XMSDE_ExtOffset(a2)
 	bra	lob_xlock
+
+;- - exFAT name compare through the volume's up-case table
+
+	NameMatch X
+lob_oldstyleX:
+	bra	lob_oldstyle
+lob_chitX:
+	bra	lob_chit
 
 ;--- open XLock --------------------------------------------
 ; a0 <- struct XLock *xl or 0 for "root dir";
@@ -9681,15 +9707,25 @@ evl_end:
 	rts
 
 ;--- up-case mapping ---------------------------------------
-; New names hash through the volume's up-case table. The first 512 code
-; units are kept in memory, the others are looked up on the disk.
+; Names hash and compare through the volume's up-case table, kept in
+; memory from mount to unmount: 512 words for the units below 512, 257
+; words with the number of ranges starting below each 256-unit page,
+; then the ranges of the units from 512 the table changes, sorted,
+; 8 bytes each: first unit, last unit, delta, mask. A range maps each
+; unit u with (u - first) & mask = 0 to u + delta, the others stay.
+; A table that is missing, unreadable, malformed, fails its checksum
+; or does not fit in memory is not used: the built-in rules fold and
+; the volume stays read only.
+
+EXUP_PAGES	= 512*2			;page index
+EXUP_RANGES	= 512*2+257*2		;ranges
 
 ExFreeUpper:
 	movem.l	d0-d1/a0-a1/a6,-(sp)
 	move.l	ExUpper(a4),d0
 	beq	efu_end
 	move.l	d0,a1
-	move.l	#512*2,d0
+	move.l	ExUpperSize(a4),d0
 	CALLEXEC FreeMem
 	clr.l	ExUpper(a4)
 efu_end:
@@ -9697,168 +9733,314 @@ efu_end:
 	rts
 
 ExLoadUpper:
-	movem.l	d2-d7/a2-a3,-(sp)
+	movem.l	d2-d3/a3,-(sp)
 	bsr	ExFreeUpper
-	move.l	#512*2,d0
+	tst.l	ExUpcaseClu(a4)
+	beq	elu_end			;no table
+	sub.l	a1,a1
+	bsr	ExScanUpper		;check, count the ranges
+	tst.l	d0
+	beq	elu_end
+	move.w	d1,ExRanges(a4)
+	moveq.l	#0,d0
+	move.w	d1,d0
+	lsl.l	#3,d0
+	add.l	#EXUP_RANGES,d0
+	move.l	d0,ExUpperSize(a4)
 	moveq.l	#MEMF_PUBLIC,d1
 	CALLEXEC AllocMem
-	move.l	d0,ExUpper(a4)
+	tst.l	d0
 	beq	elu_end
 	move.l	d0,a3
+	move.l	d0,a1
 	moveq.l	#0,d0
 	move.w	#512-1,d1
 elu_ident:
-	move.w	d0,(a3)+		;identity map first
+	move.w	d0,(a1)+		;identity map first
 	addq.w	#1,d0
 	dbf	d1,elu_ident
-	move.l	ExUpper(a4),a3
-	tst.l	ExUpcaseClu(a4)
-	beq	elu_ascii
+	move.l	a3,a1
+	bsr	ExScanUpper		;fill in
+	tst.l	d0
+	beq	elu_drop
+	move.w	d1,ExRanges(a4)
+	move.l	a3,a1
+	moveq.l	#0,d0
+elu_ascii:
+	move.w	d0,d1
+	cmp.w	#'a',d0
+	bcs	elu_acmp
+	cmp.w	#'z',d0
+	bhi	elu_acmp
+	sub.w	#32,d1
+elu_acmp:
+	cmp.w	(a1)+,d1
+	bne	elu_drop		;not the mandatory ASCII mapping
+	addq.w	#1,d0
+	cmp.w	#128,d0
+	bcs	elu_ascii
+	moveq.l	#0,d2
+	move.w	ExRanges(a4),d2
+	lea	EXUP_PAGES(a3),a0
+	lea	EXUP_RANGES(a3),a1
+	moveq.l	#0,d0			;page start
+	moveq.l	#0,d1			;ranges below it
+elu_page:
+	cmp.l	d2,d1
+	bcc	elu_pset
+	moveq.l	#0,d3
+	move.w	(a1),d3
+	cmp.l	d0,d3
+	bcc	elu_pset		;starts in this page or later
+	addq.l	#1,d1
+	addq.l	#8,a1
+	bra	elu_page
+elu_pset:
+	move.w	d1,(a0)+
+	add.l	#$100,d0
+	cmp.l	#$10100,d0
+	bcs	elu_page
+	move.l	a3,ExUpper(a4)
+	bra	elu_end
+elu_drop:
+	move.l	a3,a1
+	move.l	ExUpperSize(a4),d0
+	CALLEXEC FreeMem
+elu_end:
+	movem.l	(sp)+,d2-d3/a3
+	rts
+
+; a1 <- 512 words to fill, then the ranges, or 0 to check and count;
+; d0 -> BOOL (table valid), d1 -> ranges
+
+ExScanUpper:
+	movem.l	d2-d7/a2-a3,-(sp)
+	lea	-12(sp),sp
+	clr.l	8(sp)			;checksum
+	move.l	sp,a3			;scratch range for counting
+	move.l	a1,d0
+	beq	esc_start
+	lea	EXUP_RANGES-8(a1),a3	;before the first range
+esc_start:
+	moveq.l	#0,d2			;ranges
 	move.l	ExUpcaseLen(a4),d4	;bytes to go
+	beq	esc_fail		;empty
+	btst	#0,d4
+	bne	esc_fail		;odd
+	cmp.l	#$40000,d4
+	bhi	esc_fail		;longer than 2 words per unit
 	move.l	ExUpcaseClu(a4),d0
 	bsr	Cluster2Block
 	move.l	d0,d5			;block
 	moveq.l	#0,d6			;unit index
 	moveq.l	#0,d7			;1 = next word is a skip count
-elu_block:
+esc_block:
 	tst.l	d4
-	ble	elu_end
+	beq	esc_done
+	move.l	a1,-(sp)
 	move.l	d5,d0
 	bsr	ReadSingle
+	move.l	(sp)+,a1
 	tst.l	d0
-	beq	elu_ascii		;unreadable: ASCII only
+	beq	esc_fail		;unreadable
 	move.l	d0,a2
 	moveq.l	#0,d3
 	move.w	BlockSize(a4),d3
 	cmp.l	d4,d3
-	bls	elu_len
+	bls	esc_len
 	move.l	d4,d3
-elu_len:
+esc_len:
 	sub.l	d3,d4
 	addq.l	#1,d5
+	move.l	a1,d0
+	bne	esc_words		;checksum done in the first pass
+	move.l	d7,-(sp)
+	move.l	a2,a0
+	move.w	d3,d0
+	subq.w	#1,d0
+	move.l	12(sp),d1
+esc_sum:
+	ror.l	#1,d1
+	moveq.l	#0,d7
+	move.b	(a0)+,d7
+	add.l	d7,d1
+	dbf	d0,esc_sum
+	move.l	d1,12(sp)
+	move.l	(sp)+,d7
+esc_words:
 	lsr.l	#1,d3			;words in this block
 	subq.l	#1,d3
-	bmi	elu_block
-elu_word:
-	ReadLE_W 0,a2,d0
-	addq.l	#2,a2
+	bmi	esc_block
+esc_word:
+	moveq.l	#0,d0
+	move.w	(a2)+,d0
+	ReverseW d0			;little endian
 	tst.w	d7
-	beq	elu_plain
+	beq	esc_plain
 	moveq.l	#0,d7
 	add.l	d0,d6			;skip: identity
-	bra	elu_next
-elu_plain:
+	cmp.l	#$10000,d6
+	bhi	esc_fail		;run past the last unit
+	bra	esc_next
+esc_plain:
+	cmp.l	#$10000,d6
+	bcc	esc_fail		;entry past the last unit
 	cmp.w	#$ffff,d0
-	bne	elu_set
+	bne	esc_unit
+	cmp.l	d0,d6
+	bne	esc_mark
+	tst.w	d3
+	bne	esc_mark
+	tst.l	d4
+	beq	esc_inc			;last word: FFFF maps itself
+esc_mark:
 	moveq.l	#1,d7
-	bra	elu_next
-elu_set:
+	bra	esc_next
+esc_unit:
 	cmp.l	#512,d6
-	bcc	elu_next
+	bcc	esc_high
+	move.l	a1,d1
+	beq	esc_inc
 	move.l	d6,d1
 	add.l	d1,d1
-	move.w	d0,(a3,d1.l)
+	move.w	d0,(a1,d1.l)
+	bra	esc_inc
+esc_high:
+	sub.w	d6,d0			;delta
+	beq	esc_inc			;unchanged
+	tst.l	d2
+	beq	esc_new
+	cmp.w	4(a3),d0
+	bne	esc_new
+	move.w	d6,d1
+	sub.w	2(a3),d1		;distance to the last unit
+	subq.w	#1,d1
+	bne	esc_two
+	tst.w	6(a3)
+	beq	esc_grow		;every unit
+	bra	esc_new
+esc_two:
+	subq.w	#1,d1
+	bne	esc_new
+	tst.w	6(a3)
+	bne	esc_grow		;every second unit
+	move.w	(a3),d1
+	cmp.w	2(a3),d1
+	bne	esc_new
+	move.w	#1,6(a3)		;a single unit becomes every second
+esc_grow:
+	move.w	d6,2(a3)
+	bra	esc_inc
+esc_new:
+	addq.l	#1,d2
+	move.l	a1,d1
+	beq	esc_put
+	cmp.w	ExRanges(a4),d2
+	bhi	esc_fail		;more than counted
+	addq.l	#8,a3
+esc_put:
+	move.w	d6,(a3)
+	move.w	d6,2(a3)
+	move.w	d0,4(a3)
+	clr.w	6(a3)
+esc_inc:
 	addq.l	#1,d6
-elu_next:
-	cmp.l	#512,d6
-	bcc	elu_end			;the rest stays identity
-	dbf	d3,elu_word
-	bra	elu_block
-elu_ascii:
-	move.l	ExUpper(a4),a3
-	moveq.l	#'a',d0
-elu_aloop:
-	move.l	d0,d1
-	add.l	d1,d1
-	move.w	d0,d2
-	sub.w	#$20,d2
-	move.w	d2,(a3,d1.l)
-	addq.w	#1,d0
-	cmp.w	#'z'+1,d0
-	bcs	elu_aloop
-elu_end:
+esc_next:
+	dbf	d3,esc_word
+	bra	esc_block
+esc_done:
+	tst.w	d7
+	bne	esc_fail		;ends in a run marker
+	cmp.l	#$10000,d6
+	bne	esc_fail		;not every unit
+	move.l	a1,d0
+	bne	esc_ok
+	move.l	8(sp),d0
+	cmp.l	ExUpcaseSum(a4),d0
+	bne	esc_fail		;TableChecksum differs
+esc_ok:
+	move.l	d2,d1
+	moveq.l	#1,d0
+	bra	esc_end
+esc_fail:
+	moveq.l	#0,d0
+esc_end:
+	lea	12(sp),sp
 	movem.l	(sp)+,d2-d7/a2-a3
 	rts
 
-; d0 <- UTF-16 code unit (word); d0 -> its upper case form
+; d0 <- UTF-16 code unit; d0 -> its upper case form; registers kept
 
 ExUpperUnit:
-	move.l	a0,-(sp)
+	tst.l	ExUpper(a4)
+	beq	UpperUnit		;no table: built-in rules
 	and.l	#$ffff,d0
-	cmp.l	#512,d0
-	bcc	euu_disk
+	cmp.w	#512,d0
+	bcc	euu_high
+	move.l	a0,-(sp)
 	move.l	ExUpper(a4),a0
-	move.l	a0,d1
-	beq	euu_end
-	add.l	d0,d0
-	move.w	(a0,d0.l),d0
-euu_end:
+	add.w	d0,d0
+	move.w	(a0,d0.w),d0
 	move.l	(sp)+,a0
 	rts
-euu_disk:
-	bsr	ExUpperDisk
-	bra	euu_end
-
-; d0 <- UTF-16 code unit from 512; d0 -> its upper case form,
-; looked up in the table on the disk; all other registers kept
-
-ExUpperDisk:
-	movem.l	d1-d7/a0-a3/a5-a6,-(sp)
-	move.l	d0,a3			;wanted unit
-	tst.l	ExUpcaseClu(a4)
-	beq	eud_same
-	move.l	ExUpcaseLen(a4),d4	;bytes to go
-	move.l	ExUpcaseClu(a4),d0
-	bsr	Cluster2Block
-	move.l	d0,d5			;block
-	moveq.l	#0,d6			;unit index
-	moveq.l	#0,d7			;1 = next word is a skip count
-eud_block:
-	tst.l	d4
-	ble	eud_same
-	move.l	d5,d0
-	bsr	ReadSingle
-	tst.l	d0
-	beq	eud_same
-	move.l	d0,a2
-	moveq.l	#0,d3
-	move.w	BlockSize(a4),d3
-	cmp.l	d4,d3
-	bls	eud_len
-	move.l	d4,d3
-eud_len:
-	sub.l	d3,d4
-	addq.l	#1,d5
-	lsr.l	#1,d3			;words in this block
-	subq.l	#1,d3
-	bmi	eud_block
-eud_word:
-	ReadLE_W 0,a2,d0
-	addq.l	#2,a2
-	tst.w	d7
-	bne	eud_skip
-	cmp.w	#$ffff,d0
-	beq	eud_mark
-	cmp.l	a3,d6
-	beq	eud_found
-	addq.l	#1,d6
-	bra	eud_next
-eud_mark:
-	moveq.l	#1,d7
-	bra	eud_next
-eud_skip:
-	moveq.l	#0,d7
-	add.l	d0,d6
-	cmp.l	a3,d6
-	bhi	eud_same		;the run holds it: unchanged
-eud_next:
-	dbf	d3,eud_word
-	bra	eud_block
-eud_found:
-	move.l	d0,a3
-eud_same:
-	move.l	a3,d0
-	movem.l	(sp)+,d1-d7/a0-a3/a5-a6
+euu_high:
+	movem.l	d1-d3/a0,-(sp)
+	move.l	ExUpper(a4),a0
+	move.w	d0,d3
+	lsr.w	#8,d3
+	add.w	d3,d3
+	lea	EXUP_PAGES(a0),a0
+	add.w	d3,a0
+	moveq.l	#0,d1
+	move.w	(a0)+,d1		;ranges below the page
+	moveq.l	#0,d2
+	move.w	(a0),d2			;ranges below the next one
+	subq.l	#1,d1			;the last one below may reach in
+	bcc	euu_low
+	moveq.l	#0,d1
+euu_low:
+	sub.l	d1,d2			;ranges to look at
+	lsl.l	#3,d1
+	move.l	ExUpper(a4),a0
+	lea	EXUP_RANGES(a0),a0
+	add.l	d1,a0
+euu_halve:
+	cmp.l	#8,d2
+	bls	euu_scan
+	move.l	d2,d3
+	lsr.l	#1,d3
+	move.l	d3,d1
+	lsl.l	#3,d1
+	cmp.w	(a0,d1.l),d0
+	bcs	euu_lower		;in the lower half
+	add.l	d1,a0
+	sub.l	d3,d2
+	bra	euu_halve
+euu_lower:
+	move.l	d3,d2
+	bra	euu_halve
+euu_scan:
+	subq.l	#1,d2
+	bcs	euu_end			;no range
+	cmp.w	(a0),d0
+	bcs	euu_end			;below the first one
+	bra	euu_next
+euu_step:
+	cmp.w	8(a0),d0
+	bcs	euu_hit			;the next one starts above
+	addq.l	#8,a0
+euu_next:
+	dbf	d2,euu_step
+euu_hit:
+	cmp.w	2(a0),d0
+	bhi	euu_end			;behind it
+	move.w	d0,d1
+	sub.w	(a0),d1
+	and.w	6(a0),d1
+	bne	euu_end			;a unit it skips
+	add.w	4(a0),d0
+euu_end:
+	movem.l	(sp)+,d1-d3/a0
 	rts
 
 ;--- find free directory entries ---------------------------
@@ -11284,41 +11466,44 @@ ece_end:
 	movem.l	(sp)+,d0-d3/a0/a2-a3
 	rts
 
+; NameCompare up-case routine, suffix: the routines below for one fold
+
 ; a0 <- disk name behind its first different byte, a1 <- wanted name
 ; behind its one, a2 <- start of the disk name, a6 <- start of the
 ; wanted name; d0 -> 1 when both mean the same characters up to case
 ; (the wanted name ends at 0 or /)
 
-ExSameRest:
+NameCompare	macro
+ExSameRest\2:
 	movem.l	d2-d4/a3,-(sp)
 	move.b	EscChar(a4),d4
 	moveq.l	#1,d2			;bytes to go back
 	move.l	a0,a3
 	subq.l	#1,a3			;the different byte
-esr_find:
+esr_find\2:
 	cmp.l	a2,a3
-	beq	esr_here
+	beq	esr_here\2
 	addq.l	#1,d2
 	cmp.b	-(a3),d4
-	beq	esr_pct
+	beq	esr_pct\2
 	cmp.w	#6,d2
-	bcs	esr_find
-	bra	esr_here
-esr_pct:
+	bcs	esr_find\2
+	bra	esr_here\2
+esr_pct\2:
 	move.l	a3,d3
-esr_run:
+esr_run\2:
 	cmp.l	a2,a3
-	beq	esr_first
+	beq	esr_first\2
 	cmp.b	-(a3),d4
-	beq	esr_run
+	beq	esr_run\2
 	addq.l	#1,a3
-esr_first:
+esr_first\2:
 	sub.l	a3,d3			;% before it in the run
 	add.l	d3,a3
 	btst	#0,d3
-	bne	esr_here		;it ends a %%
+	bne	esr_here\2		;it ends a %%
 	cmp.w	#2,d2
-	beq	esr_units		;the class digit differs
+	beq	esr_units\2		;the class digit differs
 	move.l	a1,d3
 	lea	1(a3),a1
 	bsr	ExDigit			;class digit
@@ -11326,88 +11511,88 @@ esr_first:
 	lsr.w	#2,d0
 	subq.w	#2,d0
 	cmp.w	#2,d0
-	bhi	esr_here		;a % of its own
+	bhi	esr_here\2		;a % of its own
 	addq.w	#4,d0			;bytes of the escape
 	cmp.w	d2,d0
-	bcc	esr_units		;the difference is inside it
-esr_here:
+	bcc	esr_units\2		;the difference is inside it
+esr_here\2:
 	moveq.l	#1,d2
 	move.b	-1(a0),d0
 	move.b	-1(a1),d3
-	bmi	esr_units		;a byte from $80
+	bmi	esr_units\2		;a byte from $80
 	tst.b	d0
-	bmi	esr_units
+	bmi	esr_units\2
 	cmp.b	d4,d0
-	beq	esr_units
+	beq	esr_units\2
 	cmp.b	d4,d3
-	beq	esr_units
+	beq	esr_units\2
 	moveq.l	#0,d0
-	bra	esr_end
-esr_units:
-	bsr	ExSameUnits
-esr_end:
+	bra	esr_end\2
+esr_units\2:
+	bsr	ExSameUnits\2
+esr_end\2:
 	movem.l	(sp)+,d2-d4/a3
 	rts
 
-; ExSameRest from d2 bytes back; d2-d3/a3 are free
+; ExSameRest\2 from d2 bytes back; d2-d3/a3 are free
 
-ExSameUnits:
+ExSameUnits\2:
 	movem.l	d1/d4/a0-a1/a6,-(sp)
 	sub.l	d2,a0			;disk name
 	sub.l	d2,a1			;wanted name
 	cmp.l	WantedStart(a4),a6
-	beq	esu_ready
-	bsr	ExWantedUnits
-esu_ready:
+	beq	esu_ready\2
+	bsr	ExWantedUnits\2
+esu_ready\2:
 	move.l	a1,d0
 	sub.l	a6,d0			;offset of the wanted unit
 	lea	WantedOff(a4),a3
 	moveq.l	#0,d3
-esu_find:
+esu_find\2:
 	cmp.w	WantedCount(a4),d3
-	bcc	esu_differ
+	bcc	esu_differ\2
 	cmp.b	(a3,d3.w),d0
-	beq	esu_found
+	beq	esu_found\2
 	addq.w	#1,d3
-	bra	esu_find
-esu_found:
+	bra	esu_find\2
+esu_found\2:
 	lea	WantedUp(a4),a3
 	add.w	d3,a3
 	add.w	d3,a3
 	move.l	a0,a1
 	moveq.l	#0,d4			;pending surrogate
 	move.l	CodePage(a4),a6
-esu_loop:
+esu_loop\2:
 	cmp.w	WantedCount(a4),d3
-	bcc	esu_wend
+	bcc	esu_wend\2
 	tst.w	d4
-	bne	esu_dmore
+	bne	esu_dmore\2
 	tst.b	(a1)
-	beq	esu_differ		;the disk name is shorter
-esu_dmore:
+	beq	esu_differ\2		;the disk name is shorter
+esu_dmore\2:
 	bsr	ExNextUnit
-	bsr	UpperUnit
+	bsr	\1
 	cmp.w	(a3)+,d0
-	bne	esu_differ
+	bne	esu_differ\2
 	addq.w	#1,d3
-	bra	esu_loop
-esu_wend:
+	bra	esu_loop\2
+esu_wend\2:
 	tst.w	d4
-	bne	esu_differ
+	bne	esu_differ\2
 	tst.b	(a1)
-	bne	esu_differ		;the disk name is longer
+	bne	esu_differ\2		;the disk name is longer
 	moveq.l	#1,d0
-	bra	esu_end
-esu_differ:
+	bra	esu_end\2
+esu_differ\2:
 	moveq.l	#0,d0
-esu_end:
+esu_end\2:
 	movem.l	(sp)+,d1/d4/a0-a1/a6
 	rts
 
 ; a6 <- wanted name component (ends at 0 or /); its units in upper case
 ; and their offsets go to WantedUp/WantedOff; registers kept
 
-ExWantedUnits:
+ExWantedUnits\2:
 	movem.l	d0-d4/a0-a2/a6,-(sp)
 	move.l	a6,WantedStart(a4)
 	move.l	a6,a1
@@ -11417,31 +11602,34 @@ ExWantedUnits:
 	lea	WantedUp(a4),a2
 	moveq.l	#0,d3			;units
 	moveq.l	#0,d4			;pending surrogate
-ewu_loop:
+ewu_loop\2:
 	cmp.w	#WANTED_MAX,d3
-	bcc	ewu_end
+	bcc	ewu_end\2
 	move.l	a1,d1
 	sub.l	d2,d1			;offset
 	tst.w	d4
-	beq	ewu_new
+	beq	ewu_new\2
 	moveq.l	#-1,d1			;a low surrogate starts nothing
-	bra	ewu_unit
-ewu_new:
+	bra	ewu_unit\2
+ewu_new\2:
 	move.b	(a1),d0
-	beq	ewu_end
+	beq	ewu_end\2
 	cmp.b	#'/',d0
-	beq	ewu_end
-ewu_unit:
+	beq	ewu_end\2
+ewu_unit\2:
 	move.b	d1,(a0,d3.w)
 	bsr	ExNextUnit
-	bsr	UpperUnit
+	bsr	\1
 	move.w	d0,(a2)+
 	addq.w	#1,d3
-	bra	ewu_loop
-ewu_end:
+	bra	ewu_loop\2
+ewu_end\2:
 	move.w	d3,WantedCount(a4)
 	movem.l	(sp)+,d0-d4/a0-a2/a6
 	rts
+	endm
+
+	NameCompare	UpperUnit	;FAT: built-in rules
 
 ; d0 <- UTF-16 code unit; d0 -> its upper case form; registers kept
 
@@ -11547,6 +11735,8 @@ uu_p6:
 	dc.w	$24d0,$24e9,0,-26
 	dc.w	$ff41,$ff5a,0,-32
 	dc.w	$ffff
+
+	NameCompare	ExUpperUnit,X	;exFAT: the volume's table
 
 ;--- exFAT variant of ReadXMSDE, same interface ------------
 ; Builds the ExtMSDirEntry of the next file or directory entry set;
@@ -13024,10 +13214,16 @@ exm_bitmap:
 	move.l	d0,ExBitmapLen(a4)
 	bra	exm_next
 exm_upcase:
+	ReadLE_L 4,a2,d0,d1
+	move.l	d0,ExUpcaseSum(a4)
 	ReadLE_L 20,a2,d0,d1
 	move.l	d0,ExUpcaseClu(a4)
 	ReadLE_L 24,a2,d0,d1
 	move.l	d0,ExUpcaseLen(a4)
+	ReadLE_L 28,a2,d0,d1
+	tst.l	d0
+	beq	exm_next
+	clr.l	ExUpcaseLen(a4)		;4 GBytes and more: no valid table
 	bra	exm_next
 exm_done:
 	bsr	ExLoadUpper
@@ -13463,6 +13659,8 @@ seb_finished:
 	bne	seb_abort
 	clr.l	BackgroundJob(a4)
 	moveq.l	#ID_WRITE_PROT,d0
+	tst.l	ExUpper(a4)
+	beq	seb_state		;no up-case table: read only
 	btst	#1,PhysFlags+1(a4)	;if allowed..
 	beq	seb_state
 	tst.w	SoftLocked(a4)

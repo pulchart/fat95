@@ -199,7 +199,7 @@ ExUpcaseClu		rs.l	1		;first cluster of the up-case table
 ExUpcaseLen		rs.l	1		;up-case table size in bytes
 ClusterBlocks		rs.l	1		;blocks per cluster, BlocksPerCluster is a byte
 FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
-ExUpper			rs.l	1		;512 words: up-case mapping of the first 512 units
+ExUpper			rs.l	1		;up-case table in memory, 0: built-in rules
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
 ExamSizeHi		rs.l	1		;full size of the last entry given by GiveFileInfo
@@ -208,6 +208,9 @@ WantedStart		rs.l	1		;name component the units below belong to, or 0
 WantedCount		rs.w	1		;its UTF-16 units
 WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate
 WantedUp		rs.b	208		;each unit in upper case
+ExUpperSize		rs.l	1		;bytes allocated at ExUpper
+ExRanges		rs.w	1		;up-case ranges behind the first 512 units
+ExUpcaseSum		rs.l	1		;TableChecksum of the up-case table
 EscChar			rs.b	1		;escape character of names, 0 for none, Control n
 			rs.b	1		;unused
 
