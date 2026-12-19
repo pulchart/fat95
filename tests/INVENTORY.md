@@ -139,6 +139,14 @@ The smallest complete test in the suite, kept as the worked example.
 |---|---|
 | `test_ms_date_renders_a_packed_date` | MSDate2Str writes a packed FAT date as DD.MM.YYYY and leaves a1 past it. |
 
+#### `test_exfat_upcase.py`
+
+exFAT up-case table: units beyond the kept range come from the disk.
+
+| test | what it guards |
+|---|---|
+| `test_upper_case_beyond_the_kept_range_comes_from_the_disk` | ExUpperUnit maps units from 512 through the table on the disk, plain entries and FFFF skip runs, and keeps every other register. |
+
 #### `test_format.py`
 
 FormatDisk's layout and zero writes: the FAT32 cluster table and the large requests.

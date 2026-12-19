@@ -427,7 +427,7 @@ An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partit
 
 * `!scandisk`, `!file` and `!dir` do not work (see Special Features).
 * Only the active FAT is kept current, a second FAT (TexFAT) is not.
-* Names have up to 104 characters. Upper and lower case match through the up-case table of the volume for the first 512 characters.
+* Names have up to 104 characters, escapes included (see Features).
 * Time stamps are local time, the time zone fields are ignored and written as not valid.
 * The backup boot sector is not updated.
 

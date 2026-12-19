@@ -9019,15 +9019,10 @@ lex_clear:
 	clr.l	XMSDE_ExtKey(a2)
 	clr.w	XMSDE_ExtOffset(a2)
 	move.l	LOB_NAME(a5),a0
-	lea	XMSDE_FullName(a2),a1
-	moveq.l	#0,d0
-lex_name:
-	move.b	(a0)+,(a1)+
-	beq	lex_named
-	addq.w	#1,d0
-	bra	lex_name
-lex_named:
-	move.b	d0,XMSDE_FNLength(a2)	;BStr length
+	move.l	a2,a1
+	bsr	ExShowName		;name as a listing shows it
+	lea	XMSDE_FullName(a2),a0
+	bsr	ExCountUnits		;UTF-16 units
 	moveq.l	#14,d1
 	add.w	d0,d1
 	divu.w	#15,d1
@@ -9556,8 +9551,8 @@ ews_end:
 	rts
 
 ;--- up-case mapping ---------------------------------------
-; Names compare and hash through the volume's up-case table. Only the
-; first 512 code units are mapped, everything above stays as it is.
+; New names hash through the volume's up-case table. The first 512 code
+; units are kept in memory, the others are looked up on the disk.
 
 ExFreeUpper:
 	movem.l	d0-d1/a0-a1/a6,-(sp)
@@ -9661,7 +9656,7 @@ ExUpperUnit:
 	move.l	a0,-(sp)
 	and.l	#$ffff,d0
 	cmp.l	#512,d0
-	bcc	euu_end
+	bcc	euu_disk
 	move.l	ExUpper(a4),a0
 	move.l	a0,d1
 	beq	euu_end
@@ -9669,6 +9664,71 @@ ExUpperUnit:
 	move.w	(a0,d0.l),d0
 euu_end:
 	move.l	(sp)+,a0
+	rts
+euu_disk:
+	bsr	ExUpperDisk
+	bra	euu_end
+
+; d0 <- UTF-16 code unit from 512; d0 -> its upper case form,
+; looked up in the table on the disk; all other registers kept
+
+ExUpperDisk:
+	movem.l	d1-d7/a0-a3/a5-a6,-(sp)
+	move.l	d0,a3			;wanted unit
+	tst.l	ExUpcaseClu(a4)
+	beq	eud_same
+	move.l	ExUpcaseLen(a4),d4	;bytes to go
+	move.l	ExUpcaseClu(a4),d0
+	bsr	Cluster2Block
+	move.l	d0,d5			;block
+	moveq.l	#0,d6			;unit index
+	moveq.l	#0,d7			;1 = next word is a skip count
+eud_block:
+	tst.l	d4
+	ble	eud_same
+	move.l	d5,d0
+	bsr	ReadSingle
+	tst.l	d0
+	beq	eud_same
+	move.l	d0,a2
+	moveq.l	#0,d3
+	move.w	BlockSize(a4),d3
+	cmp.l	d4,d3
+	bls	eud_len
+	move.l	d4,d3
+eud_len:
+	sub.l	d3,d4
+	addq.l	#1,d5
+	lsr.l	#1,d3			;words in this block
+	subq.l	#1,d3
+	bmi	eud_block
+eud_word:
+	ReadLE_W 0,a2,d0
+	addq.l	#2,a2
+	tst.w	d7
+	bne	eud_skip
+	cmp.w	#$ffff,d0
+	beq	eud_mark
+	cmp.l	a3,d6
+	beq	eud_found
+	addq.l	#1,d6
+	bra	eud_next
+eud_mark:
+	moveq.l	#1,d7
+	bra	eud_next
+eud_skip:
+	moveq.l	#0,d7
+	add.l	d0,d6
+	cmp.l	a3,d6
+	bhi	eud_same		;the run holds it: unchanged
+eud_next:
+	dbf	d3,eud_word
+	bra	eud_block
+eud_found:
+	move.l	d0,a3
+eud_same:
+	move.l	a3,d0
+	movem.l	(sp)+,d1-d7/a0-a3/a5-a6
 	rts
 
 ;--- find free directory entries ---------------------------
@@ -9833,9 +9893,11 @@ exw_clear:
 	move.l	d1,(a2)+
 	dbf	d0,exw_clear
 	lea	EXW_SET(a5),a2
-	moveq.l	#0,d4
-	move.b	XMSDE_FNLength(a3),d4	;name length
+	tst.b	XMSDE_FNLength(a3)
 	beq	exw_fail
+	lea	XMSDE_FullName(a3),a0
+	bsr	ExCountUnits
+	move.l	d0,d4			;name length in UTF-16 units
 	moveq.l	#14,d5
 	add.w	d4,d5
 	divu.w	#15,d5
@@ -9889,26 +9951,14 @@ exw_s1:
 	lea	64(a2),a0
 	move.l	CodePage(a4),a6
 	moveq.l	#0,d6			;hash
-	move.w	d4,d3			;characters to go
+	move.w	d4,d3			;units to go
+	moveq.l	#0,d4			;no pending low surrogate
 exw_nentry:
 	move.b	#$c1,(a0)+
 	addq.l	#1,a0
 	moveq.l	#15-1,d7
 exw_nunit:
-	moveq.l	#0,d0
-	moveq.l	#0,d1
-	move.b	(a1)+,d1
-	cmp.w	#0,a6
-	beq	exw_unit
-	add.w	d1,d1
-	move.b	(a6,d1.w),d0		;Unicode char of the codepage
-	move.b	1(a6,d1.w),d1
-	lsl.w	#8,d0
-	or.w	d1,d0
-	bra	exw_put
-exw_unit:
-	move.w	d1,d0
-exw_put:
+	bsr	ExNextUnit
 	move.w	d0,d2
 	WriteLE_W 0,a0,d2
 	addq.l	#2,a0
@@ -11481,7 +11531,7 @@ rxe_cks:
 	cmp.w	d4,d0
 	bhi	rxe_bad			;fewer entries than name needs
 
-	moveq.l	#XMSDE_Sizeof-XMSDE_FullName-1,d0
+	moveq.l	#MAXNAMELEN,d0
 	cmp.w	d0,d5
 	bhi	rxe_next		;name too long: object invisible
 
@@ -11491,6 +11541,7 @@ rxe_cks:
 	lea	64(a2),a0		;1. name entry
 	move.l	InvCodePage(a4),a6
 	move.w	d5,d4			;units to go
+	moveq.l	#0,d7			;no pending high surrogate
 rxe_nentry:
 	cmp.b	#$c1,(a0)+
 	bne	rxe_bad
@@ -11501,15 +11552,24 @@ rxe_nunit:
 	moveq.l	#0,d0
 	move.b	(a0)+,d1
 	move.b	(a0)+,d0
-	bsr	ExUnitToChar
-	move.b	d0,(a1)+
+	lsl.w	#8,d0
+	or.w	d1,d0
+	bsr	ExAddUnit
+	tst.w	d0
+	beq	rxe_next		;name cannot be shown: object invisible
 	subq.w	#1,d4
 	beq	rxe_nend
 	dbf	d6,rxe_nunit
 	bra	rxe_nentry
 rxe_nend:
+	tst.w	d7
+	bne	rxe_next		;high surrogate without a low one
 	clr.b	(a1)
-	move.b	d5,XMSDE_FNLength(a3)	;BStr length
+	move.l	a1,d0
+	sub.l	a3,d0
+	moveq.l	#XMSDE_FullName,d1
+	sub.w	d1,d0
+	move.b	d0,XMSDE_FNLength(a3)	;BStr length
 	move.l	XMSDE_Key(a3),XMSDE_ExtKey(a3)
 	move.w	XMSDE_Offset(a3),XMSDE_ExtOffset(a3)
 
