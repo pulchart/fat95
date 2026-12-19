@@ -4610,6 +4610,7 @@ fmd_f16:
 fmd_f12:
 	move.l	#$f9ffff00,(a2)
 fmd_fdo:
+	move.l	RootDirEnd(a4),d0	;no zero run is longer than the area before the data
 	bsr	fmd_zalloc
 	moveq.l	#0,d2
 	move.w	FATStartBlock(a4),d2
@@ -4672,21 +4673,23 @@ fmd_nomem:
 	moveq.l	#FALSE,d2
 	bra.s	fmd_close
 
-;--- zero buffer for FormatDisk: -16(a5) and its size in blocks at -20(a5),
-;    both 0 when there is no memory for it (fmd_zero then goes block by block).
-;    FMTCHUNK at most, less on a floppy, where the FATs and root dir are small.
+;--- zero buffer for FormatDisk and FormatExFat: -16(a5) and its size in
+;    blocks at -20(a5), both 0 when there is no memory for it (fmd_zero then
+;    goes block by block).
+; d0 <- blocks no zero run exceeds; FMTCHUNK at most, so less on a floppy.
 
 fmd_zalloc:
 	clr.l	-20(a5)
+	move.l	d0,-(sp)
 	move.l	#FMTCHUNK,d0
 	move.w	BlockShift(a4),d1
 	lsr.l	d1,d0
-	cmp.l	RootDirEnd(a4),d0
+	cmp.l	(sp),d0
 	bls.s	fmd_za1
 
-	move.l	RootDirEnd(a4),d0	;no zero run is longer than the area before the data
+	move.l	(sp),d0
 fmd_za1:
-	move.l	d0,-(sp)
+	move.l	d0,(sp)
 	lsl.l	d1,d0
 	move.l	BufMemType(a4),d1
 	or.l	#MEMF_CLEAR,d1
@@ -4883,8 +4886,8 @@ BootSample32:				;FAT32
 FX_CB		= -4			;blocks per cluster
 FX_CSH		= -8			;log2 of FX_CB
 FX_FATOFF	= -12
-FX_FATLEN	= -16
-FX_HEAP		= -20
+FX_ZBUF		= -16			;zero buffer, as in FormatDisk
+FX_ZBLOCKS	= -20			;blocks in FX_ZBUF
 FX_CLUSTERS	= -24
 FX_BMBYTES	= -28
 FX_BMCL		= -32			;clusters of the bitmap
@@ -4892,9 +4895,9 @@ FX_UPLEN	= -36
 FX_UPSUM	= -40
 FX_UPCL		= -44
 FX_UPBUF	= -48
-FX_ZBUF		= -52
+FX_FATLEN	= -52
 FX_SUM		= -56			;boot region checksum
-FX_ZBLOCKS	= -60			;blocks in FX_ZBUF
+FX_HEAP		= -60
 
 FormatExFat:
 	link.w	a5,#-60
@@ -4975,17 +4978,8 @@ fx_fo:
 	CALLEXEC AllocMem
 	move.l	d0,FX_UPBUF(a5)
 	beq	fx_nomem
-	move.l	#32768,d0
-	move.l	BufMemType(a4),d1
-	or.l	#MEMF_CLEAR,d1
-	CALLEXEC AllocMem
-	move.l	d0,FX_ZBUF(a5)
-	beq	fx_nomem
-	moveq.l	#15,d0
-	sub.w	BlockShift(a4),d0
-	moveq.l	#1,d1
-	lsl.l	d0,d1
-	move.l	d1,FX_ZBLOCKS(a5)	;blocks per 32 Kbyte
+	moveq.l	#-1,d0			;2 MBytes and more: the full buffer
+	bsr	fmd_zalloc
 
 ;- - generate the up-case table - - - - - - - - - - - - - -
 
@@ -5282,12 +5276,7 @@ fx_end:
 	move.l	#8192,d0
 	CALLEXEC FreeMem
 fx_nofree1:
-	move.l	FX_ZBUF(a5),d0
-	beq	fx_nofree2
-	move.l	d0,a1
-	move.l	#32768,d0
-	CALLEXEC FreeMem
-fx_nofree2:
+	bsr	fmd_zfree
 	move.l	d2,d0
 	movem.l	(sp)+,d2-d7/a3
 	unlk	a5
@@ -5343,22 +5332,12 @@ fx_zero:
 	movem.l	d2-d3,-(sp)
 	move.l	d0,d2
 	move.l	d1,d3
+	tst.l	FX_ZBLOCKS(a5)
+	bne	fx_z1
+
+	bsr	fmd_clrbuf		;no zero buffer: fmd_zero writes the block in a2
 fx_z1:
-	tst.l	d3
-	ble	fx_z9
-	move.l	FX_ZBLOCKS(a5),d1
-	cmp.l	d3,d1
-	bls	fx_z2
-	move.l	d3,d1
-fx_z2:
-	sub.l	d1,d3
-	move.l	d2,d0
-	add.l	d1,d2
-	add.l	FirstBlock(a4),d0
-	move.l	FX_ZBUF(a5),a0
-	bsr	_Write
-	bra	fx_z1
-fx_z9:
+	bsr	fmd_zero
 	movem.l	(sp)+,d2-d3
 	rts
 
