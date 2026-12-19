@@ -423,7 +423,7 @@ exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic da
 ### What works
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
-* Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
+* Volumes up to 2 TBytes, and up to 16 TBytes on disks with 4096-byte sectors
 * Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
 * Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
 * Entries fat95 does not know, such as vendor extensions of other systems, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
