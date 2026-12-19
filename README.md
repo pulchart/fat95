@@ -32,12 +32,12 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 
 * Workbench and applications support
 * Diskchange autosense
-* Format type autosense: FAT12, FAT16 and FAT32
+* Format type autosense: FAT12, FAT16, FAT32 and exFAT
 * MBR and GPT partition table support
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16
 * Large harddisk support via TD64 or direct SCSI
-* exFAT volumes with files above 4 GBytes (see exFAT)
+* exFAT with AmigaDOS attributes, large files and fine time stamping
 * Long filenames (up to 104 chars for now)
 * Characters outside the code page as escapes such as `^880`, see [File Names](#file-names)
 * Inquiry, read, write, and maintenance access
@@ -409,30 +409,72 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 ## exFAT
 
-exFAT is experimental and on by default. Control `-e` turns it off; an exFAT volume then shows as not a DOS disk. exFAT mounts with the FAT DosType, or with `EXF\<n>` (hex 455846xx) in its place, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
+The fat95 handler now understands the exFAT filesystem. The support is experimental. Control `-e` turns the detection off, and an exFAT volume then shows as not a DOS disk.
 
-**Works**
+exFAT mounts with the FAT DosType, or with `EXF\<n>` (hex 455846xx) in its place, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
+
+### What works
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
-* Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
-* Entries fat95 does not know, such as vendor extensions, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
-* Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
-* Files above 4 GBytes (see below)
-* Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
 * Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
+* Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
+* Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
+* Entries fat95 does not know, such as vendor extensions of other systems, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
 
-**Files above 4 GBytes**
+### Formatting
 
-* ACTION_READ and ACTION_WRITE continue past 4 GBytes, with or without 64-bit packets.
-* Without 64-bit packets, ACTION_SEEK and ACTION_SET_FILE_SIZE take signed 32-bit offsets from beginning, current position or end, and fail when the result does not fit 32 bits. ACTION_SEEK returns the low 32 bits of the old position. Examine shows 4 GBytes - 1.
-* ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64 and ACTION_GET_FILE_SIZE64 (8001 to 8004) reach every position and size exactly. They work on exFAT only.
-* ACTION_EXAMINE_OBJECT64, ACTION_EXAMINE_NEXT64 and ACTION_EXAMINE_FH64 (26408 to 26410, the MorphOS and AROS packets) return the full size. They work on exFAT only.
+DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented.
 
-**Not covered**
+| Volume size | Cluster size |
+|---|---|
+| up to 256 MBytes | 4 KBytes |
+| up to 32 GBytes | 32 KBytes |
+| above 32 GBytes | 128 KBytes |
 
-The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them. On a volume with a second FAT (TexFAT) only the active FAT is kept current.
+### Protection bits, comments and owners
 
-Names have up to 104 characters, escapes included (see Features). Time stamps are local time, the time zone fields are ignored and written as not valid. A volume whose up-case table is missing, unreadable or malformed mounts read only. `!scandisk`, `!file` and `!dir` do not work (see Special Features).
+Protection bits the attributes cannot hold, comments up to 79 characters and owners (ACTION_SET_OWNER) go to vendor extension entries with the GUID c4fc05ee-196d-4d94-a76e-eb80c43987df.
+
+* Only files that need them get them, and they go when no longer needed.
+* Hidden, pure, archive and read only, which is no writing and no deleting, stay in the attributes, so changes made by other systems show. The d bit allows deleting and the w bit writing, also when read only is set.
+* Rename keeps the entries, MODE_NEWFILE starts the file without them.
+* A comment that does not fit beside other entries of the file fails with error 220, comment too big.
+* A comment that starts with `!` and a command word stays a command (see [Special Features](#special-features)).
+
+Each entry is 32 bytes. Kind 0 always comes first, kinds 1 to 7 follow only for a comment.
+
+| Bytes | Kind 0 | Kinds 1 to 7 |
+|---|---|---|
+| 0 | E0h, vendor extension | E0h, vendor extension |
+| 1 | 0, flags | 0, flags |
+| 2 to 17 | GUID | GUID |
+| 18 | 0, the kind | 1 to 7, the kind |
+| 19 to 22 | protection bits, little-endian long | comment bytes |
+| 23 and 24 | UID, little-endian word | comment bytes |
+| 25 and 26 | GID, little-endian word | comment bytes |
+| 27 | comment length | comment bytes |
+| 28 to 31 | 0 | comment bytes |
+
+The GUID is stored as `ee 05 fc c4 6d 19 94 4d a7 6e eb 80 c4 39 87 df`. Kind 1 holds comment bytes 1 to 13, kind 2 bytes 14 to 26 and so on.
+
+### Files above 4 GBytes
+
+| Packets | Behaviour |
+|---|---|
+| ACTION_READ, ACTION_WRITE | continue past 4 GBytes, with or without 64-bit packets |
+| ACTION_SEEK, ACTION_SET_FILE_SIZE | signed 32-bit offsets from beginning, current position or end, and fail when the result does not fit 32 bits. ACTION_SEEK returns the low 32 bits of the old position |
+| Examine without the 64-bit packets | shows 4 GBytes - 1 |
+| ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64, ACTION_GET_FILE_SIZE64 (8001 to 8004) | reach every position and size exactly, on exFAT only |
+| ACTION_EXAMINE_OBJECT64, ACTION_EXAMINE_NEXT64, ACTION_EXAMINE_FH64 (26408 to 26410, the MorphOS and AROS packets) | return the full size, on exFAT only |
+
+### Limits
+
+* Names have up to 104 characters, escapes included (see [File Names](#file-names)).
+* Time stamps are local time, the time zone fields are ignored and written as not valid.
+* A volume whose up-case table is missing, unreadable or malformed mounts read only.
+* The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them.
+* On a volume with a second FAT (TexFAT) only the active FAT is kept current.
+* `!scandisk`, `!file` and `!dir` do not work (see [Special Features](#special-features)).
 
 The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 

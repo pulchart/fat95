@@ -53,6 +53,13 @@ fragments:
     {copy} OUT:up.bin {dev}up.bin
     {copy} {dev}up.bin OUT:back0.bin
     Wait 5
+  meta: |  # exFAT: script bit and comment in fat95's own entries, an odd second in the 10 ms field
+    Echo >{dev}meta.txt "meta"
+    Protect {dev}meta.txt +s
+    FileNote {dev}meta.txt "An Amiga comment"
+    SetDate {dev}meta.txt 01-Jan-26 12:00:01
+    List {dev}meta.txt >OUT:meta.txt
+    Wait 5
   big: |  # 512-byte blocks: another BS makes dd ask on the console before it starts
     dd FILL:170 {dev}big.bin COUNT {big_blocks} >OUT:dd.txt
     Wait 5
@@ -192,7 +199,7 @@ scenarios:
     doc: disk, MBR, exFAT partition
     medium: ide
     layout: {fs: exfat, table: 0x07, sectors: 131072}
-    steps: [mount, snap, smoke, write]
+    steps: [mount, snap, smoke, write, meta]
     checks: exfat
   sf_fat32:
     doc: disk without a partition table, FAT32 from block 0
@@ -267,7 +274,7 @@ scenarios:
     doc: disk with an RDB that carries fat95 and an exFAT partition, mounted by the OS
     medium: ide
     layout: {fs: exfat, table: rdb, sectors: 131072}
-    steps: [rdbmount, snap, smoke, write]
+    steps: [rdbmount, snap, smoke, write, meta]
     checks: exfat
   stress_fat12:
     doc: "FileSystemStressTest on a PC 720K floppy, FAT12: two writers, large files, volume filled"

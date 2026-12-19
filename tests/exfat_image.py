@@ -89,6 +89,7 @@ class Entry:
     set_pos: tuple  # (cluster, offset) of the 0x85 entry, for diagnostics
     extras: tuple = ()  # raw entries behind the name entries
     ten_ms: tuple = (0, 0)  # Create10msIncrement, LastModified10msIncrement
+    raw: tuple = ()  # every entry of the set as read
 
     @property
     def contiguous(self):
@@ -475,6 +476,7 @@ class ExFat:
                     ((ci, off), None),
                     tuple(group[2 + -(-length // 15) :]),
                     (raw[20], raw[21]),
+                    tuple(group),
                 )
                 entry.parent_slot = (parent, [(s[0], s[1]) for s in slots[i : i + 1 + count]])
                 out.append(entry)

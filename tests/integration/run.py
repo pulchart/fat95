@@ -353,6 +353,14 @@ class Result:
     def _exfat_entry(self, v, name):
         return next((e for e in v.listdir(None) if e.name.lower() == name.lower()), None)
 
+    def exfat_file(self, name):
+        """A root file of the exFAT volume as the image reader sees it, or None."""
+        try:
+            with self._exfat() as v:
+                return self._exfat_entry(v, name)
+        except Exception:
+            return None
+
     def exfat_size(self, name):
         try:
             with self._exfat() as v:
