@@ -368,9 +368,17 @@ class ExFat:
         self.add_entry(parent, name, 0x10, chain[0], size, size, flags)
 
     def add_file(
-        self, path, data=b"", size=None, contiguous=True, fat_chain=False, spread=2, fill=None
+        self,
+        path,
+        data=b"",
+        size=None,
+        contiguous=True,
+        fat_chain=False,
+        spread=2,
+        fill=None,
+        valid=None,
     ):
-        """Create a file. data is written; size makes a sparse file of that length."""
+        """Create a file. data is written; size makes a sparse file of that length; valid sets ValidDataLength."""
         parent, name = self._locate(path)
         length = len(data) if size is None else size
         count = -(-length // self.cluster_size)
@@ -392,7 +400,7 @@ class ExFat:
         flags = SECONDARY_ALLOC | (SECONDARY_CHAIN if contiguous and not fat_chain else 0)
         if not count:
             flags = 0
-        self.add_entry(parent, name, 0x20, first, length, length, flags)
+        self.add_entry(parent, name, 0x20, first, length, length if valid is None else valid, flags)
 
     def _write_chain(self, chain, position, blob):
         while blob:
@@ -454,8 +462,8 @@ class ExFat:
         return out
 
     def read_file(self, entry, offset=0, size=None):
-        """Bytes of a file; sizes above memory limits are the caller's problem."""
-        size = entry.valid - offset if size is None else size
+        """Bytes of a file, zeros from ValidDataLength on; sizes above memory limits are the caller's problem."""
+        size = entry.size - offset if size is None else size
         chain = self.chain(entry.first, entry.size, entry.contiguous)
         out = bytearray()
         position = offset
@@ -464,6 +472,8 @@ class ExFat:
             take = min(size - len(out), self.cluster_size - within)
             out += self.read(self.cluster_offset(chain[index]) + within, take)
             position += take
+        keep = max(0, min(size, entry.valid - offset))
+        out[keep:] = bytes(size - keep)
         return bytes(out)
 
     def walk(self, parent=None, prefix=""):
