@@ -3,6 +3,7 @@
 Status: library for the handler-in-the-loop tier. Needs exfatprogs (mkfs.exfat, fsck.exfat)."""
 
 from dataclasses import dataclass
+from itertools import pairwise
 from pathlib import Path
 import struct
 import subprocess
@@ -101,7 +102,10 @@ class ExFat:
         boot = self.read(0, 512)
         if boot[3:11] != b"EXFAT   ":
             raise ValueError("not exFAT")
-        u32 = lambda o: struct.unpack_from("<I", boot, o)[0]
+
+        def u32(o):
+            return struct.unpack_from("<I", boot, o)[0]
+
         self.volume_length = struct.unpack_from("<Q", boot, 72)[0]
         self.fat_offset, self.fat_length = u32(80), u32(84)
         self.heap_offset, self.cluster_count = u32(88), u32(92)
@@ -297,7 +301,7 @@ class ExFat:
         while slots is None:
             clusters = self._grow_dir(parent, clusters)
             slots = self._find_slots(clusters, len(entries))
-        for (ci, off), entry in zip(slots, entries):
+        for (ci, off), entry in zip(slots, entries, strict=True):
             data = bytearray(self.read_cluster(clusters[ci]))
             data[off : off + 32] = entry
             self.write_cluster(clusters[ci], bytes(data))
@@ -321,8 +325,6 @@ class ExFat:
         """Update size fields of a directory's own entry set."""
         parent, off = entry.parent_slot
         clusters = self.dir_clusters(parent)
-        data = bytearray(self.read_cluster(clusters[off[0][0]]))
-        base = off[0][1]
         # Stream entry is the second slot of the set.
         stream_slot = off[1]
         sdata = bytearray(self.read_cluster(clusters[stream_slot[0]]))
@@ -360,7 +362,7 @@ class ExFat:
         for c in chain:
             self.write_cluster(c, bytes(self.cluster_size))
         if not contiguous:
-            for a, b in zip(chain, chain[1:]):
+            for a, b in pairwise(chain):
                 self.fat_set(a, b)
             self.fat_set(chain[-1], EOC)
         size = clusters * self.cluster_size
@@ -387,7 +389,7 @@ class ExFat:
             chain = self.allocate(count, contiguous=contiguous, spread=spread)
             first = chain[0]
             if not contiguous or fat_chain:
-                for a, b in zip(chain, chain[1:]):
+                for a, b in pairwise(chain):
                     self.fat_set(a, b)
                 self.fat_set(chain[-1], EOC)
             if data:
@@ -415,7 +417,7 @@ class ExFat:
     def listdir(self, parent=None):
         """Entries of a directory (None = root), verifying every set checksum."""
         clusters = self.dir_clusters(parent)
-        out, pending = [], []
+        out = []
         slots = []
         for ci, cluster in enumerate(clusters):
             data = self.read_cluster(cluster)
