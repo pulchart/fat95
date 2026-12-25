@@ -264,6 +264,76 @@ class FsTypeTests(unittest.TestCase):
         self.assertEqual(self.call(68), [])
 
 
+RESOURCE = 0x6A000  # a FileSystem.resource for RegisterFS, below the exec stubs
+ENTRY = 0x6B000  # one FileSysEntry already on its list
+OURS = C["FILE_VERSION"] << 16 | C["FILE_REVISION"]
+
+
+class ResourceTests(unittest.TestCase):
+    """RegisterFS keeps the code of an entry as new as fat95 or newer and points an older one at itself."""
+
+    @classmethod
+    def setUpClass(cls):
+        tmp = tempfile.TemporaryDirectory()
+        cls.addClassCleanup(tmp.cleanup)
+        cls.image = load(Path(tmp.name) / "handler.hunk")
+
+    def register(self, version=None):
+        """Run RegisterFS for FAT\\1, with an entry of `version` on the list or none; return d0 and the first entry's fields."""
+        h = Handler(self.image)  # only one machine may be live: close it here
+        try:
+            h.exec_memory()
+            h.trap(0x70000 + C["OpenResource"], lambda: h.result(RESOURCE))
+            h.trap(0x70000 + C["Forbid"], lambda: None)
+            h.trap(0x70000 + C["Permit"], lambda: None)
+            head, tail = RESOURCE + C["FSR_List"], RESOURCE + C["FSR_List"] + 4
+            h.mem.w_block(RESOURCE, bytes(64))
+            if version is None:
+                h.mem.w32(head, tail)
+                h.mem.w32(head + 8, head)
+            else:
+                h.mem.w_block(ENTRY, bytes(C["FSE_MySizeof"]))
+                h.mem.w32(head, ENTRY)
+                h.mem.w32(head + 8, ENTRY)
+                h.mem.w32(ENTRY, tail)
+                h.mem.w32(ENTRY + 4, head)
+                h.mem.w32(ENTRY + C["LN_Name"], 0x6C000)
+                h.mem.w32(ENTRY + C["FSE_DosType"], 0x46415401)
+                h.mem.w32(ENTRY + C["FSE_Version"], version)
+                h.mem.w32(ENTRY + C["FSE_SegList"], 0x1234)
+            d0 = h.run("RegisterFS", regs={0: 0x46415401, 14: 0x70000})
+            entry = h.mem.r32(head)
+            fields = {
+                k: h.mem.r32(entry + C[k])
+                for k in ("LN_Name", "FSE_Version", "FSE_PatchFlags", "FSE_SegList", "FSE_GlobVec")
+            }
+            return d0, entry, fields
+        finally:
+            h.close()
+
+    def test_new_entry_holds_this_code(self):
+        """Without an entry for the DosType RegisterFS adds one with this version and code."""
+        d0, entry, f = self.register()
+        self.assertNotEqual(entry, ENTRY)
+        self.assertEqual((f["FSE_Version"], f["FSE_SegList"]), (OURS, d0))
+
+    def test_older_entry_points_at_this_code(self):
+        """An entry of an older fat95 gets this code, version, flags and name, the old segment stays loaded."""
+        own = self.register()[0]
+        d0, entry, f = self.register(OURS - 1)
+        self.assertEqual((entry, d0, f["FSE_SegList"], f["FSE_Version"]), (ENTRY, own, own, OURS))
+        self.assertEqual((f["FSE_PatchFlags"], f["FSE_GlobVec"]), (0x190, 0xFFFFFFFF))
+        self.assertNotEqual(f["LN_Name"], 0x6C000)
+
+    def test_same_or_newer_entry_keeps_its_code(self):
+        """An entry of the same version or a newer one keeps its segment, version and name."""
+        for version in (OURS, OURS + 1, (OURS & 0xFFFF0000) + 0x10000):
+            with self.subTest(version=hex(version)):
+                d0, entry, f = self.register(version)
+                self.assertEqual((entry, d0, f["FSE_SegList"]), (ENTRY, 0x1234, 0x1234))
+                self.assertEqual((f["FSE_Version"], f["LN_Name"]), (version, 0x6C000))
+
+
 class RegistrationTests(unittest.TestCase):
     """A ROM-resident fat95 registers one FileSysEntry per DosType it serves."""
 
