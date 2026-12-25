@@ -215,6 +215,8 @@ ExRanges		rs.w	1		;up-case ranges behind the first 512 units
 ExUpcaseSum		rs.l	1		;TableChecksum of the up-case table
 EscChar			rs.b	1		;escape character of names, 0 for none, Control n
 			rs.b	1		;unused
+ExCarryNum		rs.w	1		;entries in ExCarryBuf a new exFAT set takes over
+ExCarryBuf		rs.b	512		;entries of a set behind its names, 16 * 32 bytes
 
 ;total size
 VarsSizeof		rs.b	0

@@ -9346,6 +9346,10 @@ lex_clear:
 	divu.w	#15,d1
 	and.l	#$ffff,d1
 	addq.l	#2,d1			;primary + stream + name entries
+	add.w	ExCarryNum(a4),d1	;entries a rename takes over
+	moveq.l	#19,d0
+	cmp.l	d0,d1
+	bhi	lex_badname		;set larger than 18 secondary entries
 	move.l	d1,-(sp)
 	move.l	LOB_DIRXL(a5),-(sp)
 	bsr	ExFindSlots
@@ -10473,6 +10477,22 @@ exw_nend:
 	lea	EXW_SET+32(a5),a0
 	move.w	d6,d0
 	WriteLE_W 4,a0,d0		;NameHash
+	move.w	ExCarryNum(a4),d0
+	beq	exw_sum0
+	add.b	d0,EXW_SET+1(a5)	;secondary count
+	move.w	d5,d1
+	addq.w	#2,d1
+	lsl.w	#5,d1
+	lea	EXW_SET(a5),a0
+	add.w	d1,a0			;behind the name entries
+	lea	ExCarryBuf(a4),a1
+	add.w	d0,d5
+	lsl.w	#3,d0
+	subq.w	#1,d0
+exw_carry:
+	move.l	(a1)+,(a0)+
+	dbf	d0,exw_carry
+exw_sum0:
 
 ;	set checksum
 	lea	EXW_SET(a5),a2
@@ -10729,6 +10749,126 @@ DeleteXLock:
 	move.l	a0,-(sp)
 	bsr	WriteXMSDE
 	addq.l	#8,sp
+	rts
+
+;--- entries of an exFAT set other than stream and name ----
+; a0 <- struct ExtMSDirEntry *entry;
+; d0 -> number of entries copied to ExCarryBuf, -1 on failure
+
+ExGetExtras:
+	movem.l	d2-d6/a2,-(sp)
+	moveq.l	#-1,d6
+	move.l	XMSDE_Key(a0),d2
+	beq	exg_end
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a0),d3
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	exg_end
+	move.l	d0,a2
+	moveq.l	#0,d4
+	move.b	1(a2,d3.l),d4		;secondary count
+	moveq.l	#0,d5			;entries copied
+exg_loop:
+	subq.w	#1,d4
+	bmi	exg_done
+	bsr	NextMSDE
+	move.l	d2,d0
+	beq	exg_end
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	exg_end
+	move.l	d0,a2
+	add.w	d3,a2
+	cmp.b	#$c0,(a2)
+	beq	exg_loop
+	cmp.b	#$c1,(a2)
+	beq	exg_loop
+	cmp.w	#16,d5
+	bcc	exg_end			;more than ExCarryBuf holds
+	move.w	d5,d0
+	lsl.w	#5,d0
+	lea	ExCarryBuf(a4),a1
+	add.w	d0,a1
+	moveq.l	#8-1,d0
+exg_copy:
+	move.l	(a2)+,(a1)+
+	dbf	d0,exg_copy
+	addq.w	#1,d5
+	bra	exg_loop
+exg_done:
+	move.l	d5,d6
+exg_end:
+	move.l	d6,d0
+	movem.l	(sp)+,d2-d6/a2
+	rts
+
+;--- free the allocations of the entries in ExCarryBuf -----
+; Only benign secondary entries with AllocationPossible own clusters.
+; d0 <- number of entries
+
+ExFreeExtras:
+	movem.l	d2-d6/a2,-(sp)
+	move.w	d0,d6
+	lea	ExCarryBuf(a4),a2
+	bra	exf_next
+exf_loop:
+	moveq.l	#$e0,d0
+	and.b	(a2),d0
+	cmp.b	#$e0,d0
+	bne	exf_skip		;not a benign secondary entry
+	btst	#0,1(a2)
+	beq	exf_skip		;no allocation
+	ReadLE_L 20,a2,d2,d1		;FirstCluster
+	cmp.l	LastCluster(a4),d2
+	bhi	exf_skip
+	subq.l	#2,d2
+	bcs	exf_skip		;not in the heap
+	addq.l	#2,d2
+	btst	#1,1(a2)
+	bne	exf_run
+	move.l	d2,d0
+	bsr	FreeChain
+	bra	exf_skip
+exf_run:
+	ReadLE_L 24,a2,d0,d1		;DataLength
+	ReadLE_L 28,a2,d1,d4
+	bsr	ExClusters
+	move.l	d0,d3			;clusters in the run
+	beq	exf_skip
+	move.l	LastCluster(a4),d0
+	sub.l	d2,d0
+	bcs	exf_skip
+	addq.l	#1,d0
+	cmp.l	d3,d0
+	bcs	exf_skip		;run reaches beyond the heap
+	move.l	FreeClusters(a4),d4
+	move.l	NextFreeCluster(a4),d5
+	tst.l	d5
+	beq	exf_hint
+	cmp.l	d2,d5
+	bls	exf_bit
+exf_hint:
+	move.l	d2,d5
+exf_bit:
+	move.l	d2,d0
+	moveq.l	#0,d1
+	bsr	ExBitSet
+	tst.l	d0
+	beq	exf_count
+	addq.l	#1,d4
+	addq.l	#1,d2
+	subq.l	#1,d3
+	bne	exf_bit
+exf_count:
+	move.l	d4,FreeClusters(a4)
+	move.l	d5,NextFreeCluster(a4)
+exf_skip:
+	add.w	#32,a2
+exf_next:
+	dbf	d6,exf_loop
+	movem.l	(sp)+,d2-d6/a2
 	rts
 
 ; a0 -> 11-byte short name; checksum -> d0.b. Advances a0; clears d1.
@@ -14853,8 +14993,10 @@ of_check:
 	beq.s	of_isfile
 
 	move.w	#212,ErrorNum(a4)	;dont "open" dirs
-	bra.s	of_close
+	bra	of_close
 of_freeold:
+	cmp.w	#-2,FATType(a4)
+	beq	of_xfreeold
 	move.l	d2,a0
 	bsr	FreeObj			;overwrite old object
 	tst.w	d0
@@ -14910,6 +15052,28 @@ of_close:
 	move.l	d2,a1
 	bsr	CloseXLock
 	bra.s	of_end
+
+of_xfreeold:
+	move.l	d2,a0
+	lea	XL_MSDE(a0),a0
+	bsr	ExGetExtras
+	tst.l	d0
+	bmi	of_close
+	move.l	d0,-(sp)
+	move.l	d2,a0
+	bsr	FreeObj			;overwrite old object
+	move.l	(sp)+,d1
+	tst.w	d0
+	beq	of_close
+	move.w	d1,ExCarryNum(a4)	;the rewritten set keeps them
+	move.l	d2,a0
+	move.b	#$20,XL_MSDE+MSDE_Flags(a0)
+	pea	2.w			;set 3 times
+	move.l	a0,-(sp)
+	bsr	TouchXLock
+	addq.l	#8,sp
+	clr.w	ExCarryNum(a4)
+	bra	of_isfile
 
 ;--- close file --------------------------------------------
 ; <- struct FileHandleExtension *xfh or 0;
@@ -17372,6 +17536,8 @@ DeleteObj:
 	tst.l	d0
 	beq.s	do_error		;not found
 
+	cmp.w	#-2,FATType(a4)
+	beq	do_exfat
 	move.l	a2,a0
 	bsr	FreeObj
 	tst.w	d0
@@ -17379,6 +17545,7 @@ DeleteObj:
 
 	move.l	a2,a0
 	bsr	DeleteXLock
+do_freed:
 	move.l	a2,a1
 	bsr	CloseXLock
 	moveq.l	#TRUE,d0		;"OK"
@@ -17392,6 +17559,27 @@ do_end:
 	move.l	(sp)+,a2
 	unlk	a5
 	rts
+do_exfat:
+	move.l	d2,-(sp)
+	lea	XL_MSDE(a2),a0
+	bsr	ExGetExtras
+	move.l	d0,d2			;entries that may own clusters
+	bmi	do_xfail
+	move.l	a2,a0
+	bsr	FreeObj
+	tst.w	d0
+	beq	do_xfail		;no permission
+	move.l	a2,a0
+	bsr	DeleteXLock
+	move.l	d2,d0
+	beq	do_xend
+	bsr	ExFreeExtras
+do_xend:
+	move.l	(sp)+,d2
+	bra	do_freed
+do_xfail:
+	move.l	(sp)+,d2
+	bra	do_close
 
 ;--- set file or dir date ----------------------------------
 ; <- struct XLock *base dir, BPTR_BSTR Name, struct DateStamp *date;
@@ -18801,12 +18989,21 @@ RenameObj:
 	tst.l	XL_Parent(a2)
 	beq.w	rob_freesrc		;the root stays here!!
 
+	cmp.w	#-2,FATType(a4)
+	bne	rob_target
+	lea	XL_MSDE(a2),a0
+	bsr	ExGetExtras
+	tst.l	d0
+	bmi	rob_freesrc
+	move.w	d0,ExCarryNum(a4)	;the new exFAT set takes them over
+rob_target:
 	move.l	a2,-(sp)		;if target = source,..
 	pea	FORCE_MODE&SHARED_LOCK	;..enforce creating..
 	move.l	20(a5),-(sp)
 	move.l	16(a5),-(sp)
 	bsr	LocateObj		;..a new entry
 	add.w	#16,sp
+	clr.w	ExCarryNum(a4)
 	move.l	d0,a3
 	tst.l	d0
 	beq.s	rob_create

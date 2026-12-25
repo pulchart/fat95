@@ -1235,6 +1235,78 @@ def case_rename_dir(driver):
         )
 
 
+def vendor_extension(seed):
+    """A Vendor Extension entry (0xE0): GUID and vendor data, no clusters."""
+    return bytes([0xE0, 0]) + payload(30, seed)
+
+
+def vendor_allocation(seed, flags, first, length):
+    """A Vendor Allocation entry (0xE1) owning clusters from first; flags 3 = without FAT chain."""
+    return bytes([0xE1, flags]) + payload(18, seed) + struct.pack("<IQ", first, length)
+
+
+def case_vendor_entries(driver):
+    """Rename, move and an overwrite with MODE_NEWFILE keep vendor entries byte for byte; delete frees vendor allocations with and without FAT chain; a rename that needs more than 18 secondary entries is refused (error 210)."""
+    from itertools import pairwise
+
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "vendor.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "VENDOR") as v:
+            cs = v.cluster_size
+            v.mkdir("sub")
+            v.add_file("KEEP.BIN", payload(cs * 2, 90), contiguous=False)
+            v.add_file("FULL.BIN", b"full", extras=[vendor_extension(93)] * 16)
+            baseline = v.free_clusters()
+            chain = v.allocate(3, contiguous=False, spread=2)
+            for a, b_ in pairwise(chain):
+                v.fat_set(a, b_)
+            v.fat_set(chain[-1], ex.EOC)
+            run = v.allocate(2)
+            keep = v.walk()["KEEP.BIN"]
+            for c, target in zip(run, v.chain(keep.first, keep.size), strict=True):
+                v.fat_set(c, target)  # undefined for a run: a delete must not follow it
+            chained = [vendor_extension(94), vendor_allocation(95, 1, chain[0], 3 * cs)]
+            contiguous = [vendor_allocation(96, 3, run[0], 2 * cs - 100), vendor_extension(97)]
+            v.add_file("CHAINED.BIN", b"chained", extras=chained)
+            v.add_file("RUN.BIN", b"run", extras=contiguous)
+            before = v.free_clusters()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        longer = "a longer name for the chained file with vendor entries.bin"
+        b = bridge(image, driver)
+        try:
+            okay(b.rename_object(0, "CHAINED.BIN", 0, longer))
+            okay(b.rename_object(0, "RUN.BIN", 0, "sub/RUN.BIN"))
+            assert b.rename_object(0, "FULL.BIN", 0, "FULL file name.BIN") == (0, 210)
+            handle, lock = b.open_file("/sub/RUN.BIN", os.O_WRONLY | os.O_TRUNC)
+            assert b.write_raw(handle, b"overwritten") == len(b"overwritten")
+            done(b, handle, lock)
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            assert tree[longer].extras == tuple(chained), tree[longer]
+            assert tree["sub/RUN.BIN"].extras == tuple(contiguous), tree["sub/RUN.BIN"]
+            assert v.read_file(tree["sub/RUN.BIN"]) == b"overwritten"
+            assert len(tree["FULL.BIN"].extras) == 16, tree["FULL.BIN"]
+            assert v.free_clusters() == before, (v.free_clusters(), before)
+        b = bridge(image, driver)
+        try:
+            okay(b.delete_object(0, longer))
+            okay(b.delete_object(0, "sub/RUN.BIN"))
+            okay(b.delete_object(0, "FULL.BIN"))
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"sub": None, "KEEP.BIN": payload(cs * 2, 90)})
+        with ex.ExFat(image) as v:
+            assert v.free_clusters() == baseline + 1, (v.free_clusters(), baseline)
+
+
 def examine64(b, kind, arg1, fib=None):
     """Send ACTION_EXAMINE_OBJECT64/NEXT64/FH64 (26408-26410), return (res1, res2, the 260-byte block)."""
     if fib is None:
@@ -1774,6 +1846,7 @@ CASES = [
     case_erase,
     case_contiguous_dir,
     case_rename_dir,
+    case_vendor_entries,
     case_unmapped_names,
     case_forbidden_names,
     case_work_names,
