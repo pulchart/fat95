@@ -408,6 +408,7 @@ Not collected by `unittest`; each one is run on its own.
 | `amifuse_summary.py` | CI helper for the handler-in-the-loop tier | Turn the output of make test-amifuse into a markdown summary: what each suite checks, what each case and scenario means, and its result. |
 | `audit_extenddir_check.py` | gated | Regression check: the '..' entry of a new directory names its parent, so the parent cluster survives MakeIntRef. |
 | `audit_ptable_check.py` | gated | Regression check: the ptable wrappers act on d0, not on the condition codes exec.library's OpenLibrary happens to leave on the ROM-bootstrap retry. Each routine is driven with both flag polarities for both outcomes; the result must depend only on the returned base. |
+| `exfat_image.py` | library for the handler-in-the-loop tier | exFAT fixtures and the independent oracle: images start from mkfs.exfat, a pure-Python writer adds files and directories (contiguous, fragmented, long names, sparse files above 4 GiB), and a pure-Python reader lists and verifies the result. Images are unpartitioned regular files; never pass a device path. |
 | `harness.py` | library | Run assembled handler routines with mocked device and Exec calls. |
 | `lsfsres_paging.py` | gated | lsfsres lists FileSystem.resource, so it walks the list under Forbid and prints from a copy; the pause between screenfuls must not reach the shell with the console left in RAW mode, and must not happen at all when either stream is redirected. Real assembled code from src/lsfsres.s, mocked dos.library and exec. |
 
