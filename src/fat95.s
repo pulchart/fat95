@@ -11918,6 +11918,53 @@ cxfh_error:
 	moveq.l	#0,d0
 	bra.s	cxfh_end
 
+;--- cluster of a handle that stood at the end of its file --
+; a2 <- &FileHandleExtension, XFH_Cluster <= 0
+; d0 -> cluster, also in XFH_Cluster, or 0 "file ends here" or
+;	-1 (ErrorNum set)
+
+FindCluster:
+	movem.l	d2-d3,-(sp)
+	move.l	XFH_XLock(a2),a0
+	moveq.l	#0,d0
+	move.l	XFH_CurrentPos(a2),d2
+	cmp.l	XL_MSDE+MSDE_FSize(a0),d2
+	bcs.s	fcl_walk
+	move.l	ClusterMask(a4),d3
+	and.l	d2,d3
+	beq.s	fcl_end			;the next cluster is not there yet
+fcl_walk:
+	move.w	BlockShift(a4),d3
+	add.w	ClusterShift(a4),d3
+	lsr.l	d3,d2			;clusters to skip
+	tst.w	FATType(a4)
+	bpl.s	fcl_low
+	move.w	XL_MSDE+MSDE_1H(a0),d0
+	swap	d0
+fcl_low:
+	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bra.s	fcl_test
+fcl_loop:
+	bsr	NextCluster
+	cmp.l	#FAT_READ_ERROR,d0
+	beq.s	fcl_fail
+fcl_test:
+	tst.l	d0
+	ble.s	fcl_short
+	subq.l	#1,d2
+	bcc.s	fcl_loop
+
+	move.l	d0,XFH_Cluster(a2)
+fcl_end:
+	movem.l	(sp)+,d2-d3
+	rts
+
+fcl_short:
+	move.w	#219,ErrorNum(a4)	;chain too short for the file length
+fcl_fail:
+	moveq.l	#-1,d0
+	bra.s	fcl_end
+
 ;--- seek into file ----------------------------------------
 ; <- struct FileHandleExtension *xfh, LONG new Position, LONG mode;
 ; -> LONG old Position or -1;
@@ -11966,6 +12013,8 @@ sfp_seek:
 	beq.s	sfp_found		;already there
 	bcs.s	sfp_back		;off file beginning or..
 
+	tst.l	XFH_Cluster(a0)
+	ble.s	sfp_back		;was the end, another handle wrote on
 	move.l	XFH_Cluster(a0),d0	;..current Cluster
 	bra.s	sfp_mount
 sfp_back:
@@ -12087,6 +12136,12 @@ rff_1:
 	move.l	d4,RFF_RESULT(a5)
 	beq.s	rff_ready		;nothing to do
 
+	tst.l	XFH_Cluster(a2)
+	bgt.s	rff_known
+	bsr	FindCluster		;another handle has written on
+	tst.l	d0
+	bmi.s	rff_error
+rff_known:
 	move.l	a3,d0
 	move.l	d5,d1
 	bsr	CheckDirect
@@ -12377,6 +12432,11 @@ wtf_3:
 	and.l	ClusterMask(a4),d5	;Offset from Cluster begin
 	move.l	XFH_Cluster(a2),d2
 	bgt.s	wtf_firstc		;resume last Cluster..
+
+	bsr	FindCluster
+	move.l	d0,d2
+	bgt.s	wtf_firstc		;another handle has written on
+	bmi.s	wtf_end
 
 	move.l	d7,d0
 	bsr	ExtendChain
@@ -12819,9 +12879,7 @@ sfs_abreak:
 sfs_aok:
 	move.l	d5,XL_FilePos(a3)
 	move.l	XL_MSDE+MSDE_FSize(a3),d3
-	beq.s	sfs_adjust
-
-	moveq.l	#-1,d3
+	bne.s	sfs_ok			;FindCluster serves handles at the old end
 
 ;- - adjust any affected open file handles - - - - - - - -
 
