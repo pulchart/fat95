@@ -12997,6 +12997,21 @@ esf_block:
 esf_byte:
 	cmp.l	d3,d2
 	bcc	esf_none
+	tst.w	d4
+	bne	esf_slow		;partial first byte
+	move.l	a2,d0
+	and.w	#3,d0
+	bne	esf_slow
+	cmp.l	#4,d7
+	bcs	esf_slow
+	cmp.l	#-1,(a2)
+	bne	esf_slow
+	addq.l	#4,a2			;32 clusters in use: skip them
+	add.l	#32,d2
+	subq.l	#4,d7
+	bne	esf_byte
+	bra	esf_block
+esf_slow:
 	moveq.l	#0,d0
 	move.b	(a2),d0
 	tst.w	d4
@@ -13185,7 +13200,9 @@ emt_end:
 ; Background job like ScanFAT32; BackgroundData = byte offset.
 
 ScanExBitmap:
-	movem.l	d2-d7/a2,-(sp)
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	ExBitmapLen(a4),a3
+	subq.l	#1,a3			;offset of the last byte
 	move.l	BackgroundData(a4),d2
 	move.l	FreeClusters(a4),d3
 	move.l	NextFreeCluster(a4),d4
@@ -13221,11 +13238,37 @@ seb_block:
 seb_len:
 	subq.l	#1,d6
 seb_byte:
+	move.l	a2,d0
+	and.w	#3,d0
+	bne	seb_slow
+	cmp.l	#3,d6
+	bcs	seb_slow		;less than 4 bytes left in the block
+	move.l	d2,d0
+	addq.l	#4,d0
+	cmp.l	a3,d0
+	bhi	seb_slow		;the last byte is in reach
+	move.l	(a2),d0
+	addq.l	#1,d0
+	beq	seb_skip4		;32 clusters in use
+	subq.l	#1,d0
+	bne	seb_slow
+	tst.l	d4
+	bne	seb_free32
+	move.l	d2,d4
+	lsl.l	#3,d4
+	addq.l	#2,d4			;1. cluster has # 2
+seb_free32:
+	add.l	#32,d3			;32 free clusters
+seb_skip4:
+	addq.l	#4,a2
+	addq.l	#4,d2
+	subq.l	#4,d6
+	bpl	seb_byte
+	bra	seb_blockend
+seb_slow:
 	moveq.l	#0,d0
 	move.b	(a2)+,d0
-	move.l	ExBitmapLen(a4),d1
-	subq.l	#1,d1
-	cmp.l	d2,d1
+	cmp.l	a3,d2
 	bne	seb_nopad
 	move.l	LastCluster(a4),d1	;last byte: bits beyond..
 	subq.l	#1,d1			;..the cluster count are padding
@@ -13263,7 +13306,7 @@ seb_count:
 seb_bnext:
 	addq.l	#1,d2
 	dbf	d6,seb_byte
-
+seb_blockend:
 	move.l	pr_MsgPort(a4),a0
 	add.w	#MP_MsgList,a0
 	move.l	(a0)+,d0
@@ -13275,12 +13318,12 @@ seb_save:
 	move.l	d2,BackgroundData(a4)
 	move.l	d3,FreeClusters(a4)
 	move.l	d4,NextFreeCluster(a4)
-	movem.l	(sp)+,d2-d7/a2
+	movem.l	(sp)+,d2-d7/a2-a3
 	rts
 
 seb_abort:
 	clr.l	BackgroundJob(a4)
-	movem.l	(sp)+,d2-d7/a2
+	movem.l	(sp)+,d2-d7/a2-a3
 	rts
 
 seb_finished:
