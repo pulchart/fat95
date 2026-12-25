@@ -61,7 +61,9 @@ See [docs/changes.md](docs/changes.md) for release news and history.
 - This README documents the filesystem handler.
 - [Release notes](docs/changes.md) and original fat95 history.
 - [dd](docs/dd.md) raw block transfer tool.
+- [debug95](docs/debug95.md) handler state dump.
 - [lsfsres](docs/lsfsres.md) FileSystem.resource lister.
+- [Building](docs/building.md) from source.
 
 ## Installation
 
@@ -97,7 +99,7 @@ By hand:
 
 ### CPU tiers
 
-fat95 4.0+ ships as three CPU tiers. Copy the one that matches your CPU to `L:fat95`:
+fat95 comes in CPU tiers. Copy the one that matches your CPU to `L:fat95`:
 
 | Tier | File | Target |
 |------|------|--------|
@@ -105,9 +107,7 @@ fat95 4.0+ ships as three CPU tiers. Copy the one that matches your CPU to `L:fa
 | 68020+ | `l/68020/fat95` | A1200 stock + any 68020 / 030 / 040 / 060 accelerator |
 | 68000  | `l/68000/fat95` | stock A500 / A600 / A1000 / A2000 / CDTV |
 
-All three tiers are functionally identical. The 68020+ tier is slightly smaller and uses native 32-bit `mulu.l` / `divul.l` / `bfffo`; the 68000 tier falls back to library routines and is the only version that is safe to run on a plain 68000.
-
-The 68080 tier runs only on an Apollo core 68080.
+The tiers work the same. The 68020+ tier uses native 32-bit `mulu.l`, `divul.l` and `bfffo` and is slightly smaller.
 
 You can confirm which tier you have loaded by reading the `$VER:` string:
 
@@ -139,7 +139,7 @@ This is the "slave" IDE drive (e.g., a ZIP drive). The "master" harddisk has num
 Flags = 0
 ```
 
-Some drivers allow special settings to be made via this one. Most cases, that 0 is enough.
+Some drivers allow special settings to be made via this one. In most cases 0 is right.
 
 ```
 BufMemType = 1
@@ -147,7 +147,7 @@ MaxTransfer = 0x20000
 Mask = 0xfffffffe
 ```
 
-For the (unpatched) A1200 ROM scsi.device. Or if driver doesn't need them, simply discard.
+The unpatched A1200 ROM scsi.device needs these. Leave them out if your driver does not.
 
 ### File System Settings
 
@@ -167,7 +167,7 @@ Reserve that many bytes for temporary data. State too few, and "mysterious" cras
 GlobVec = -1
 ```
 
-fat95 is assembly language written, so -1.
+fat95 is written in assembly, so -1.
 
 ```
 Buffers = 200
@@ -200,8 +200,7 @@ Available options:
 
 A partition another handler already serves is refused on the auto-detect path: the mount fails and accesses report `object is in use` (error 202) instead of starting a second handler on the same volume, which corrupts it on write. The `m` option overrides the refusal for its own mountlist; the extra mount is then listed as its own `partition.resource` row next to the owner's.
 
-Regardless of `q`, no requester is opened once the handler has been asked to quit (`ACTION_DIE`), so an unmount can never stall behind a window.
-Asked to quit (`ACTION_DIE`), the handler declines while a lock or an open file still holds the volume, or while it is inhibited, and stays in service; a locked volume cannot be given up because its node has to stay in the DOS list for the lock to remain valid. With nothing holding it, it releases the volume and exits.
+Once asked to quit (`ACTION_DIE`), the handler opens no requesters, even without `q`, so an unmount never waits behind a window. It quits only when no lock, open file or Inhibit holds the volume, otherwise it stays in service.
 
 ### Startup Options
 
@@ -248,7 +247,7 @@ Both DosTypes mount FAT and exFAT volumes. They differ only in what Format write
 
 *Option B: device name suffix*
 
-Use DosType `0x464154FF` (`FAT\$ff`), or `0x455846FF` (`EXF\$ff`) for a drive Format should make exFAT, for **every** mount, and the number at the end of the device name picks the partition. The number is 0-based, like `DF0:` and `HD0:`:
+Use DosType `FAT\$ff` (0x464154FF) or `EXF\$ff` (0x455846FF) for **every** mount, and the number at the end of the device name picks the partition, counted from 0 as in `DF0:` and `HD0:`:
 
 | Device name | DosType | Mounts |
 |-------------|---------|--------|
@@ -257,7 +256,7 @@ Use DosType `0x464154FF` (`FAT\$ff`), or `0x455846FF` (`EXF\$ff`) for a drive Fo
 | `CF4:` | 0x464154FF | Partition 4: first MBR logical drive |
 | `CF:` (no number) | 0x464154FF | Partition 0 (default) |
 
-The partition number is its place in the partition table, as `lsptres` shows in its `Part` column: MBR primary slots 0 to 3, logical drives from 4 whichever slot holds the extended partition (only one is read; ptable.library 2.1), GPT entry number. A slot that is empty, not FAT, or holds the extended partition has no drive: its number is skipped, and mounting it fails.
+The partition number is its place in the partition table, as `lsptres` shows in its `Part` column: MBR primary slots 0 to 3, logical drives from 4 whichever slot holds the extended partition (only one is read, ptable.library 2.1), GPT entry number. A slot that is empty, not FAT, or holds the extended partition has no drive: its number is skipped, and mounting it fails.
 
 | MBR slot | Content | Device name | DosType byte |
 |----------|---------|-------------|--------------|
@@ -270,7 +269,7 @@ The partition number is its place in the partition table, as `lsptres` shows in 
 
 The whole trailing digit run is read as one decimal number. To mount several partitions from one card, copy the mountlist to `CF0`, `CF1`, `CF4`. The DosType stays the same; only the leading device name differs.
 
-Because every FAT mount uses the same DosType (`0x464154FF`), fat95 needs only one entry in `FileSystem.resource`, no matter how many partitions you mount. With the DosType-byte way each distinct `FAT\<n>` you use needs its own `FileSystem.resource` entry (and when fat95 is ROM-resident it registers `FAT\0`..`FAT\12` and `EXF\0`..`EXF\12`, one entry each, plus `FAT\$ff` and `EXF\$ff`, at boot). One entry instead of many means a little less memory and a shorter resource list. You can see the entries with the [`lsfsres`](docs/lsfsres.md) tool.
+Option B needs one `FileSystem.resource` entry for all mounts, option A one for each `FAT\<n>` in use. fat95 in ROM registers `FAT\0` to `FAT\12`, `EXF\0` to `EXF\12`, `FAT\$ff` and `EXF\$ff` at boot. [`lsfsres`](docs/lsfsres.md) lists them.
 
 *Floppies and other unpartitioned media* behave identically under both schemes: the whole disk is mounted as one FAT volume and the partition selector is ignored (the physical drive is chosen by `Unit=`). A floppy mountlist using either DosType mounts the same way.
 
@@ -296,15 +295,9 @@ For GPT disks, fat95 considers only partition entries whose **type GUID** is one
 | `EBD0A0A2-B9E5-4433-87C0-68B6B72699C7` | Microsoft Basic Data |
 | `C12A7328-F81F-11D2-BA4B-00A0C93EC93B` | EFI System Partition |
 
-Other GPT entries (Windows Recovery, Linux filesystems, unused slots, etc.) are skipped when assigning FAT\1, FAT\2, …
+Other GPT entries (Windows Recovery, Linux filesystems, unused slots, etc.) are skipped when assigning `FAT\1`, `FAT\2` and so on.
 
-**GPT vs MBR Detection**
-
-fat95 automatically detects the partition table type:
-1. Reads block 0 (MBR)
-2. Checks for protective MBR (partition type 0xEE)
-3. If found, reads GPT header at LBA 1 and scans GPT entries
-4. Otherwise, parses standard MBR partition table
+A protective MBR (type 0xEE) means GPT, otherwise fat95 reads the MBR table.
 
 ### Manual Partition Definition
 
@@ -389,11 +382,7 @@ CF0:
     /* ... other entries ... */
 ```
 
-Then mount with:
-
-```
-mount CF0:
-```
+Then mount it as in Method A.
 
 ## Formatting
 
@@ -443,15 +432,15 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 ## exFAT
 
-The fat95 handler now understands the exFAT filesystem. The support is experimental. Control `-e` turns the detection off, and an exFAT volume then shows as not a DOS disk.
+fat95 reads and writes exFAT volumes. The support is experimental, and Control `-e` turns the detection off, so an exFAT volume shows as not a DOS disk.
 
-exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection). Both DosTypes, `FAT\<n>` and `EXF\<n>`, mount FAT and exFAT volumes. What Format writes is in [Formatting](#formatting).
+exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection). What Format writes is in [Formatting](#formatting).
 
 ### What works
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
 * Volumes up to 2 TBytes, and up to 16 TBytes on disks with 4096-byte sectors
-* Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
+* File dates are exact to 1/50 second.
 * Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
 * Entries fat95 does not know, such as vendor extensions of other systems, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
 
@@ -535,8 +524,6 @@ Writes the internal state of fat95 for a volume to a file. See [Debug95](#debug9
 
 ### Disk Status Meanings
 
-Fat95 reports different disk statuses depending on what it finds:
-
 | Status | ID | Icon | Meaning |
 |--------|----|------|---------|
 | **Mounted** | `ID_DOS` | `Volume name` | FAT partition found and mounted successfully |
@@ -556,12 +543,6 @@ When you have multiple mount points (e.g., FAT\1, FAT\2, FAT\3) and insert a dis
 | RDB/PFS/SFS disk | Uninitialized | No Disk | No Disk |
 | No disk inserted | No Disk | No Disk | No Disk |
 
-This behavior ensures:
-- **FAT\1** correctly shows "Uninitialized" for foreign formats (disk present, wrong type)
-- **FAT\2, FAT\3, etc.** correctly show "No Disk" when the requested partition doesn't exist
-
-The exact status shown may depend on the order of disk insertion and reinsertion.
-
 ## Tools Included
 
 | Tool | Description |
@@ -576,7 +557,7 @@ The exact status shown may depend on the order of disk insertion and reinsertion
 | `c/lsptres` | partition.resource entry lister (from ptable.library) |
 | `libs/<small|full>/<cpu>/ptable.library` | partition scan/automount library, bundled |
 
-`ptable.library` and `lsptres` are built from the companion [amigaos-ptable](https://github.com/pulchart/amigaos-ptable) repo and bundled here so whole-disk auto-detect works without a separate install; `lsptres` lists `partition.resource` (the partition-side companion to `lsfsres`).
+`ptable.library` and `lsptres` are built from the companion [amigaos-ptable](https://github.com/pulchart/amigaos-ptable) repo and bundled here so whole-disk auto-detect works without a separate install.
 
 ### dd
 
