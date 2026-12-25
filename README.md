@@ -1,4 +1,4 @@
-# FAT12/16/32 filesystem handler for AmigaOS.
+# FAT12/16/32/exFAT filesystem handler for AmigaOS.
 
 Based on Torsten Jager's fat95 v3.18 (Aminet: [disk/misc/fat95.lha](https://aminet.net/package/disk/misc/fat95)).
 
@@ -8,7 +8,7 @@ Based on Torsten Jager's fat95 v3.18 (Aminet: [disk/misc/fat95.lha](https://amin
 
 **Purpose**
 
-"fat95" is a DOS handler to mount and use FAT12/16/32 volumes just as if they were AMIGA volumes.
+"fat95" is a DOS handler to mount and use FAT12/16/32/exFAT volumes just as if they were AMIGA volumes.
 
 **Personal Note**
 
@@ -37,6 +37,7 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16
 * Large harddisk support via TD64 or direct SCSI
+* exFAT volumes with files above 4 GBytes (see exFAT)
 * Long filenames (up to 104 chars for now)
 * Characters outside the code page as escapes such as `^880`, see [File Names](#file-names)
 * Inquiry, read, write, and maintenance access
@@ -282,7 +283,7 @@ For MBR disks, fat95 recognizes these partition types:
 | 0x0B | FAT32 |
 | 0x0C | FAT32, LBA |
 | 0x0E | FAT16, LBA |
-| 0x07 | NTFS/exFAT type ID: mounted if the volume is FAT (ptable.library 2.3) |
+| 0x07 | NTFS/exFAT type ID: mounted if the volume is FAT or exFAT (ptable.library 2.3) |
 | 0x05, 0x0F, 0x85 | Extended partition: FAT logical drives inside are found (ptable.library 2.1) |
 
 For GPT disks, fat95 considers only partition entries whose **type GUID** is one of the following:
@@ -393,34 +394,44 @@ mount CF0:
 
 ## Special Features
 
-fat95 uses file comments for special commands:
+fat95 takes special commands from file comments, for example `filenote CF0:anyfile "!scandisk"`.
 
-**Scandisk**
+| Command | Function | FAT12/16/32 | exFAT |
+|---|---|---|---|
+| `!scandisk` | Recovers lost files and fixes disk errors | yes | no |
+| `!erase` | Overwrites deleted files with zeroes (unrecoverable delete), uses the CompactFlash built-in erase when available | yes | yes |
+| `!control -dD` | Changes configuration options at runtime | yes | yes |
+| `!file` | Turns a directory into a file that holds the directory blocks | yes | no |
+| `!dir` | Turns a file into an empty directory | yes | no |
 
-```
-filenote CF0:anyfile "!scandisk"
-```
+`!scandisk` and `!erase` can be aborted with `<ESC>`.
 
-Recovers lost files and fixes disk errors.
+## exFAT
 
-**Control Options**
+An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
 
-```
-filenote CF0:anyfile "!control -dD"
-```
+**Works**
 
-Changes configuration options at runtime.
+* Reading, writing, creating, deleting, renaming, directories, relabeling
+* Files above 4 GBytes (see below)
+* Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
+* Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
 
-**Security Erase**
+**Files above 4 GBytes**
 
-```
-filenote CF0:anyfile "!erase"
-```
+* ACTION_READ and ACTION_WRITE continue past 4 GBytes, with or without 64-bit packets.
+* Without 64-bit packets, ACTION_SEEK and ACTION_SET_FILE_SIZE take signed 32-bit offsets from beginning, current position or end, and fail when the result does not fit 32 bits. ACTION_SEEK returns the low 32 bits of the old position. Examine shows 4 GBytes - 1.
+* ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64 and ACTION_GET_FILE_SIZE64 (8001 to 8004) reach every position and size exactly. They work on exFAT only.
 
-Overwrites deleted files with zeroes (unrecoverable delete).
-Works with CompactFlash built-in erase when available.
+**Limits**
 
-**Note:** scandisk and erase can be aborted with `<ESC>`.
+* `!scandisk`, `!file` and `!dir` do not work (see Special Features).
+* Only the active FAT is kept current, a second FAT (TexFAT) is not.
+* Names have up to 104 characters. Upper and lower case match through the up-case table of the volume for the first 512 characters.
+* Time stamps are local time, the time zone fields are ignored and written as not valid.
+* The backup boot sector is not updated.
+
+The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 
 ## File Names
 
