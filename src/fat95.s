@@ -9756,6 +9756,16 @@ wms_end:
 	move.l	(sp)+,a2
 	rts
 
+;--- 4 bytes of an exFAT set checksum: \1 = An to read, \2 = Dn sum;
+; d0 high bytes clear
+EX_CKS4	macro
+	rept	4
+	move.b	(\1)+,d0
+	ror.w	#1,\2
+	add.w	d0,\2
+	endr
+	endm
+
 ;--- exFAT: update the primary and stream entries of an object ---
 ; Rewrites attributes, times, first cluster and size in place and fixes
 ; the set checksum; the name entries stay as they are.
@@ -9848,7 +9858,7 @@ ews_sum:
 	move.l	d0,a2
 	add.w	d3,a2
 	moveq.l	#0,d0
-	moveq.l	#32-1,d1
+	moveq.l	#32/4-1,d1
 	tst.w	d7
 	bne	ews_byte
 	move.b	(a2)+,d0		;first entry: bytes 0, 1,..
@@ -9858,11 +9868,9 @@ ews_sum:
 	ror.w	#1,d5
 	add.w	d0,d5
 	addq.l	#2,a2			;..not the checksum field..
-	moveq.l	#28-1,d1		;..and bytes 4 to 31
+	moveq.l	#28/4-1,d1		;..and bytes 4 to 31
 ews_byte:
-	move.b	(a2)+,d0
-	ror.w	#1,d5
-	add.w	d0,d5
+	EX_CKS4	a2,d5
 	dbf	d1,ews_byte
 	moveq.l	#1,d7
 	bsr	NextMSDE
@@ -9941,11 +9949,12 @@ ExLoadUpper:
 	beq	elu_end
 	move.l	d0,a3
 	move.l	d0,a1
-	moveq.l	#0,d0
-	move.w	#512-1,d1
+	moveq.l	#1,d0			;units 0 and 1
+	move.l	#$00020002,d2
+	move.w	#512/2-1,d1
 elu_ident:
-	move.w	d0,(a1)+		;identity map first
-	addq.w	#1,d0
+	move.l	d0,(a1)+		;identity map first, two units at a time
+	add.l	d2,d0
 	dbf	d1,elu_ident
 	move.l	a3,a1
 	bsr	ExScanUpper		;fill in
@@ -10508,11 +10517,11 @@ exw_sum0:
 	ror.w	#1,d6
 	add.w	d0,d6
 	addq.l	#2,a2
-	sub.w	#5,d3
+	subq.w	#4,d3
+	lsr.w	#2,d3
+	subq.w	#1,d3			;4 bytes per round
 exw_sum:
-	move.b	(a2)+,d0
-	ror.w	#1,d6
-	add.w	d0,d6
+	EX_CKS4	a2,d6
 	dbf	d3,exw_sum
 	lea	EXW_SET(a5),a2
 	move.w	d6,d0
@@ -12133,11 +12142,11 @@ rxe_check:
 	add.w	d0,d5
 	addq.l	#2,a1			;..but not 2 and 3
 	move.w	d6,d7
-	subq.w	#4+1,d7			;rest of the set
+	subq.w	#4,d7			;rest of the set..
+	lsr.w	#2,d7
+	subq.w	#1,d7			;..4 bytes per round
 rxe_cks:
-	move.b	(a1)+,d0
-	ror.w	#1,d5
-	add.w	d0,d5
+	EX_CKS4	a1,d5
 	dbf	d7,rxe_cks
 
 	ReadLE_W 2,a2,d0
