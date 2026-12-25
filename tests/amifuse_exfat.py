@@ -539,6 +539,30 @@ def case_percent_names(driver):
         check_tree(image, want)
 
 
+def case_forbidden_names(driver):
+    """Create, mkdir and rename refuse names with characters exFAT does not allow (error 210); an existing such name still opens and renames to a valid one."""
+    bad = ['a"b', "a*b", "a<b", "a>b", "a?b", "a\\b", "a|b", "a\x01b", "a\x1fb"]
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "fb.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "FBTEST") as v:
+            v.add_file("HELLO.TXT", b"hello")
+            v.add_file("old<name.txt", b"from elsewhere")
+        b = bridge(image, driver)
+        try:
+            for name in bad:
+                opened, err = b.open_file_reply("/" + name, os.O_WRONLY | os.O_CREAT)
+                assert opened is None and err == 210, (name, opened, err)
+                assert b.create_dir(0, name) == (0, 210), name
+                assert b.rename_object(0, "HELLO.TXT", 0, name) == (0, 210), name
+            assert b.read_file("/old<name.txt", 100, 0) == b"from elsewhere"
+            okay(b.rename_object(0, "old<name.txt", 0, "new name.txt"))
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"HELLO.TXT": b"hello", "new name.txt": b"from elsewhere"})
+
+
 def case_long_name_hidden(driver):
     """A name above 104 bytes with its escapes is not listed and stays on the disk untouched."""
     want = {"a" * 101 + "\u0416": b"too long", "fits long.txt": b"fits"}
@@ -1751,6 +1775,7 @@ CASES = [
     case_contiguous_dir,
     case_rename_dir,
     case_unmapped_names,
+    case_forbidden_names,
     case_work_names,
     case_percent_names,
     case_long_name_hidden,
