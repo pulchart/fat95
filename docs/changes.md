@@ -1,6 +1,27 @@
-## 20261218
+## 20261225-dev
 
 <!-- COMPONENTS:BEGIN -->
+_Components in this release_:
+
+- `fat95 5.3-dev (25.12.2026)` _(new)_
+- `install95 4.0 (27.11.2026)`
+- `dd 2.7 (03.10.2026)`
+- `debug95 3.20 (27.11.2026)`
+- `SetFileSize 1.1 (25.01.2026)`
+- `boot95 3.19 (25.01.2026)`
+- `lsfsres 1.3 (03.10.2026)`
+- `ptable.library 3.0 (27.11.2026)`
+- `lsptres 1.3 (15.11.2026)`
+<!-- COMPONENTS:END -->
+
+#### fat95 5.3
+- A newer fat95 in ROM, loaded with LoadModule or mounted with `ForceLoad = 1` takes over from an older one already registered, for example from an RDB, so later mounts use the newer version.
+- A name longer than 104 characters is refused. It was cut before, so deleting or renaming a file with such a name could hit another file whose name has the same first 104 characters.
+- When a file is open twice and both programs add to it, no data is lost any more, and a program that reads at the end of the file gets what the other one added.
+- Programs can lock parts of an open file against each other with `LockRecord()` and `UnLockRecord()`, which failed before with error 209, action not known.
+
+## 20261218
+
 _Components in this release_:
 
 - `fat95 5.2 (18.12.2026)` _(new)_
@@ -12,7 +33,6 @@ _Components in this release_:
 - `lsfsres 1.3 (03.10.2026)`
 - `ptable.library 3.0 (27.11.2026)`
 - `lsptres 1.3 (15.11.2026)`
-<!-- COMPONENTS:END -->
 
 #### fat95 5.2
 This release brings the following improvements, contributed by Willem Drijver (@WDrijver). Thanks!
