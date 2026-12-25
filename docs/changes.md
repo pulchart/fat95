@@ -3,18 +3,23 @@
 <!-- COMPONENTS:BEGIN -->
 _Components in this release_:
 
-- `fat95 5.3-dev (25.12.2026)` _(new)_
+- `fat95 6.0-dev (25.12.2026)` _(new)_
 - `install95 4.0 (27.11.2026)`
 - `dd 2.7 (03.10.2026)`
 - `debug95 3.20 (27.11.2026)`
 - `SetFileSize 1.1 (25.01.2026)`
 - `boot95 3.19 (25.01.2026)`
 - `lsfsres 1.3 (03.10.2026)`
-- `ptable.library 3.0 (27.11.2026)`
-- `lsptres 1.3 (15.11.2026)`
+- `ptable.library 3.1 (12.12.2026)` _(new)_
+- `lsptres 1.4 (12.12.2026)` _(new)_
 <!-- COMPONENTS:END -->
 
-#### fat95 5.3
+#### fat95 6.0
+- Added experimental exFAT support:
+  - large files of 4 GBytes and more, such as videos or disk images, which do not fit on FAT32 (AmigaOS 3.2.y copies them whole but its calls show at most 4 GBytes, AROS shows the full size)
+  - file times as exact as AmigaDOS keeps them (1/50 second), not rounded to 2 seconds as on FAT
+  - AmigaDOS protection bits, comments and owners, saved in a vendor extension (GUID c4fc05ee-196d-4d94-a76e-eb80c43987df) that other systems ignore, so the volume stays valid for them
+- exFAT autosense is enabled by default, Control `-e` turns it off.
 - A newer fat95 in ROM, loaded with LoadModule or mounted with `ForceLoad = 1` takes over from an older one already registered, for example from an RDB, so later mounts use the newer version.
 - A name longer than 104 characters is refused. It was cut before, so deleting or renaming a file with such a name could hit another file whose name has the same first 104 characters.
 - When a file is open twice and both programs add to it, no data is lost any more, and a program that reads at the end of the file gets what the other one added.
