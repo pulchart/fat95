@@ -343,11 +343,18 @@ class RegistrationTests(unittest.TestCase):
         cls.addClassCleanup(tmp.cleanup)
         cls.image = load(Path(tmp.name) / "handler.hunk")
 
-    def test_init_registers_fat0_to_fat12_and_the_device_scheme(self):
-        """FAT\\0..FAT\\12 cover partition indexes 0..11, then 0x464154FF."""
+    def test_init_registers_fat_and_exf_with_the_device_schemes(self):
+        """FAT\\0..FAT\\12 cover partition indexes 0..11, then 0x464154FF; EXF\\0..EXF\\12 and 0x455846FF follow."""
         h = Handler(self.image)
         self.addCleanup(h.close)
         seen = []
         h.stub("RegisterFS", lambda: (seen.append(h.cpu.r_reg(0)), h.result(0)))
-        h.run("InitCode")
-        self.assertEqual(seen, [0x46415400 | n for n in range(13)] + [0x464154FF])
+        h.run("InitCode", regs={4: 0x1234, 5: 0x5678})
+        self.assertEqual(
+            seen,
+            [0x46415400 | n for n in range(13)]
+            + [0x464154FF]
+            + [0x45584600 | n for n in range(13)]
+            + [0x455846FF],
+        )
+        self.assertEqual((h.cpu.r_reg(4), h.cpu.r_reg(5)), (0x1234, 0x5678))
