@@ -422,6 +422,7 @@ An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partit
 * ACTION_READ and ACTION_WRITE continue past 4 GBytes, with or without 64-bit packets.
 * Without 64-bit packets, ACTION_SEEK and ACTION_SET_FILE_SIZE take signed 32-bit offsets from beginning, current position or end, and fail when the result does not fit 32 bits. ACTION_SEEK returns the low 32 bits of the old position. Examine shows 4 GBytes - 1.
 * ACTION_CHANGE_FILE_POSITION64, ACTION_GET_FILE_POSITION64, ACTION_CHANGE_FILE_SIZE64 and ACTION_GET_FILE_SIZE64 (8001 to 8004) reach every position and size exactly. They work on exFAT only.
+* ACTION_EXAMINE_OBJECT64, ACTION_EXAMINE_NEXT64 and ACTION_EXAMINE_FH64 (26408 to 26410, the MorphOS and AROS packets) return the full size. They work on exFAT only.
 
 **Limits**
 

@@ -1121,6 +1121,91 @@ def case_rename_dir(driver):
         )
 
 
+def examine64(b, kind, arg1, fib=None):
+    """Send ACTION_EXAMINE_OBJECT64/NEXT64/FH64 (26408-26410), return (res1, res2, the 260-byte block)."""
+    if fib is None:
+        fib = b.vh.alloc.alloc_memory(260, label="FIB64")
+        b.mem.w_block(fib.addr, b"\xa5" * 260)
+    b.launcher.send_packet(b.state, kind, [arg1, fib.addr >> 2])
+    reply = b._run_until_replies()[-1]
+    return reply[2], reply[3], bytes(b.mem.r_block(fib.addr, 260)), fib
+
+
+def case_examine64(driver):
+    """The 64-bit examine packets give the full size of a file over 4 GiB, walk a directory and fail like the 32-bit ones."""
+    import struct
+
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "e64.img"
+        with ex.mkfs(image, 9 * 1024**3, "E64", cluster_kib=64) as v:
+            v.mkdir("d")
+            v.add_file("d/big.bin", size=BIG, fill=MARKS)
+            v.add_file("d/small.txt", b"small file")
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+
+        def fields(raw):
+            name = raw[8 : 8 + raw[8] + 1][1:].decode("latin-1")
+            key, kind = struct.unpack_from(">Ii", raw, 0)
+            prot, entry, size32, blocks32 = struct.unpack_from(">iiII", raw, 116)
+            high, low, bhigh, blow = struct.unpack_from(">IIII", raw, 228)
+            return {
+                "name": name,
+                "type": kind,
+                "entry": entry,
+                "size": high << 32 | low,
+                "size32": size32,
+                "blocks": bhigh << 32 | blow,
+                "owner": raw[224:228],
+                "tail": raw[244:260],
+            }
+
+        try:
+            lock, _, locks = b.locate_path("/d/big.bin")
+            res1, res2, raw, fib = examine64(b, 26408, lock)
+            f = fields(raw)
+            assert res1 != 0 and res2 == 0, (res1, res2)
+            assert (f["name"], f["type"], f["entry"], f["size"]) == ("big.bin", -3, -3, BIG), f
+            assert (
+                f["blocks"] >= BIG // 512 and f["tail"] == bytes(16) and f["owner"] == bytes(4)
+            ), f
+            assert f["size32"] == 0, f  # fib_Size is 0 above 2 GiB
+            handle, hlock = reopen(b, "/d/big.bin", os.O_RDONLY)
+            res1, res2, raw, _ = examine64(b, 26410, b.mem.r32(handle + 36))
+            assert res1 != 0 and fields(raw)["size"] == BIG, (res1, fields(raw))
+            res1, res2, raw, _ = examine64(b, 26410, 0)
+            assert (res1, res2) == (0, 211), (res1, res2)
+            done(b, handle, hlock)
+            for l in reversed(locks):
+                b.free_lock(l)
+            lock, _, locks = b.locate_path("/d")
+            res1, res2, raw, fib = examine64(b, 26408, lock)
+            assert res1 != 0 and fields(raw)["type"] == 2 and fields(raw)["size"] == 0, fields(raw)
+            seen = {}
+            while True:
+                res1, res2, raw, _ = examine64(b, 26409, lock, fib)
+                if not res1:
+                    assert res2 == 232, res2
+                    break
+                f = fields(raw)
+                seen[f["name"]] = f["size"]
+                assert f["size32"] == (0 if f["size"] > 0x7FFFFFFF else f["size"]), f
+                assert len(seen) < 5
+            assert seen == {"big.bin": BIG, "small.txt": 10}, seen
+            st = b.stat_path("/d/big.bin")
+            assert st["size"] == 0xFFFFFFFF, st  # the 32-bit examine still clamps
+            for l in reversed(locks):
+                b.free_lock(l)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -1151,6 +1236,7 @@ CASES = [
     case_work_names,
     case_percent_names,
     case_long_name_hidden,
+    case_examine64,
 ]
 
 

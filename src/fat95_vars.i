@@ -203,6 +203,8 @@ FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
 ExUpper			rs.l	1		;512 words: up-case mapping of the first 512 units
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
+ExamSizeHi		rs.l	1		;full size of the last entry given by GiveFileInfo
+ExamSizeLo		rs.l	1
 WantedStart		rs.l	1		;name component the units below belong to, or 0
 WantedCount		rs.w	1		;its UTF-16 units
 WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate
