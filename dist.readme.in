@@ -1,14 +1,14 @@
-Short:        fat12/16/32 filesystem handler
+Short:        fat12/16/32/exfat filesystem handler
 Uploader:     jaroslav.pulchart@gmail.com (Jaroslav Pulchart)
 Author:       jaroslav.pulchart@gmail.com (Jaroslav Pulchart), based on work by Torsten Jager
 Type:         disk/misc
 Version:      @VERSION@
 Requires:     AmigaOS 1.3+ (2.0+ for full functionality), a block device such as compactflash.device, ptable.library for auto-detect
 Architecture: m68k-amigaos
-Replaces:     disk/misc/fat95.v20261201.lha
-Kurz:         fat12/16/32 Dateisystem-Handler
+Replaces:     disk/misc/fat95.v20261218.lha
+Kurz:         fat12/16/32/exFAT Dateisystem-Handler
 
-fat95 - FAT12/16/32 filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
+fat95 - FAT12/16/32/exFAT filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
 
 COMPONENTS IN THIS RELEASE
 ==========================
@@ -17,28 +17,29 @@ COMPONENTS IN THIS RELEASE
 WHAT'S NEW (@DATE@)
 =======================
 
-fat95 5.2:
+fat95 6.0:
 
-This release brings the following improvements, contributed by
-Willem Drijver. Thanks!
+* Added experimental exFAT support:
+  - large files of 4 GBytes and more, such as videos or disk images,
+    which do not fit on FAT32 (AmigaOS 3.2.y copies them whole but
+    its calls show at most 4 GBytes, AROS shows the full size)
+  - file times as exact as AmigaDOS keeps them (1/50 second), not
+    rounded to 2 seconds as on FAT
+  - AmigaDOS protection bits, comments and owners, saved in a vendor
+    extension (GUID c4fc05ee-196d-4d94-a76e-eb80c43987df) that other
+    systems ignore, so the volume stays valid for them
 
-* Quick format of a large FAT32 volume is several times faster, a
-  60 GByte SD card on an Apollo V4 takes 12 seconds instead of 197
-  and an 8 GByte volume on an A1200 13 seconds instead of 39.
+* exFAT autosense is enabled by default, Control -e turns it off.
 
-* A new FAT32 volume gets the cluster size Windows and macOS give it,
-  4 KBytes up to 8 GBytes, 8 KBytes up to 16 GBytes, 16 KBytes up to
-  32 GBytes and 32 KBytes above.
-
-* When an SD card is taken out on a device such as sagasd.device,
-  Workbench no longer shows the drive as Busy, it removes the icon as
-  with no disk in.
+* A newer fat95 in ROM, loaded with LoadModule or mounted with
+  ForceLoad = 1 takes over from an older one already registered, for
+  example from an RDB, so later mounts use the newer version.
 
 Purpose
 =======
 
-"fat95" is a DOS handler to mount and use FAT12/16/32 volumes just as if
-they were AMIGA volumes.
+"fat95" is a DOS handler to mount and use FAT12/16/32/exFAT volumes
+just as if they were AMIGA volumes.
 
 System requirements
 ===================
@@ -75,7 +76,8 @@ See fat95.guide for full documentation.
 
 * Workbench and applications support
 * Diskchange autosense
-* Format type autosense: FAT12, FAT16 and FAT32
+* Format type autosense: FAT12, FAT16, FAT32 and exFAT
+* exFAT with AmigaDOS attributes, large files and fine time stamping
 * MBR, GPT, and flat (whole-disk FAT) partition support
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16

@@ -5,14 +5,14 @@
 
 # Release version: YYYYMMDD package date + optional in-progress suffix
 # (-dev, -rc1, ...). Empty suffix for a final release.
-RELEASE_DATE = 20261218
-VERSION_SUFFIX =
+RELEASE_DATE = 20261225
+VERSION_SUFFIX = -dev
 
 # fat95 filesystem handler version
-FAT95_MAJOR = 5
-FAT95_MINOR = 2
-FAT95_VERSION_SUFFIX =
-FAT95_DATE = 18.12.2026
+FAT95_MAJOR = 6
+FAT95_MINOR = 0
+FAT95_VERSION_SUFFIX = -dev
+FAT95_DATE = 25.12.2026
 
 # Tools versions
 INSTALL95_MAJOR = 4
@@ -171,9 +171,18 @@ AMIFUSE_CYCLES ?= 100
 # rules below.  Tools are always built 68000 (single tier).
 VASMFLAGS = -Fhunkexe -nosym $(DEFINITIONS)
 
+# The 68000 tier outgrows 32 Kbyte, so a few bsr become jsr (warning 2047).
+VASMFLAGS += -nowarn=2047
+
 # The handler is also loaded from an RDB by the Kickstart, whose loader knows
 # HUNK_RELOC32 but not HUNK_RELOC32SHORT. -opt-allbra shortens sized branches too.
 HANDLERFLAGS = -kick1hunks -opt-allbra
+
+# LockRecord() and UnLockRecord(). RECORDLOCKING=0 leaves them out.
+RECORDLOCKING ?= 1
+ifeq ($(RECORDLOCKING),1)
+HANDLERFLAGS += -DRECORDLOCKING=1
+endif
 
 # CPU tier flags
 # -D__68020__=1 enables the 020+ inline math paths (mulu.l / divul.l /
@@ -296,14 +305,14 @@ LHA = lha
 # Default target: build both CPU tiers + all tools
 all: version-readme $(DRIVER_TARGETS) $(TARGET_INSTALL95) $(TARGET_DD) $(TARGET_DEBUG95) $(TARGET_SETFILESIZE) $(TARGET_BOOT95) $(TARGET_LSFSRES)
 
-# Every version and date (CI_SUFFIX too), rewritten only when one changes,
-# so whatever carries a version rebuilds
+# Every version and date (CI_SUFFIX too) and RECORDLOCKING, rewritten only when one changes,
+# so whatever depends on them rebuilds
 VERSION_STAMP = .version-stamp
 .PHONY: FORCE
 FORCE:
 
 $(VERSION_STAMP): FORCE
-	$(Q)echo "$(VERSION) $(DATE) $(foreach c,$(COMPONENTS),$($(c)_VERSION) $($(c)_DATE))" > $(VERSION_STAMP).tmp
+	$(Q)echo "$(VERSION) $(DATE) $(foreach c,$(COMPONENTS),$($(c)_VERSION) $($(c)_DATE)) $(RECORDLOCKING)" > $(VERSION_STAMP).tmp
 	$(Q)if ! cmp -s $(VERSION_STAMP).tmp $(VERSION_STAMP) 2>/dev/null; then \
 		mv $(VERSION_STAMP).tmp $(VERSION_STAMP); \
 	else \
@@ -554,9 +563,11 @@ test-amifuse: $(TARGET_020)
 	$(Q)python3 $(TESTDIR)/amifuse_suite.py --cycles $(AMIFUSE_CYCLES)
 	$(Q)python3 $(TESTDIR)/amifuse_media.py --suite
 	$(Q)python3 $(TESTDIR)/amifuse_format.py
+	$(Q)python3 $(TESTDIR)/amifuse_exfat.py
 	$(Q)python3 $(TESTDIR)/amifuse_fat_names.py
 	$(Q)python3 $(TESTDIR)/amifuse_full_dir.py
 	$(Q)python3 $(TESTDIR)/amifuse_short_write.py
+	$(Q)python3 $(TESTDIR)/amifuse_dosrules.py
 
 # Per-test inventory in tests/INVENTORY.md, built from the docstrings
 test-list-update:

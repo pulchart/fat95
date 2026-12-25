@@ -49,6 +49,7 @@ QueryResult		rs.b	16		;embedded struct NSDeviceQueryResult
 ;$1000	quiet: suppress error requesters ("q" option)
 ;$2000	mount used: claim a partition another handler already serves
 ;	("m" option; the user's own risk, writes corrupt the volume)
+;$4000	exFAT volumes on ("e" option, on by default)
 
 ;logical partition layout
 BlockSize		rs.w	1
@@ -97,7 +98,7 @@ FATBuffer		rs.l	1
 FATBufSize		rs.l	1		;in bytes and in..
 FATBNum			rs.l	1		;..blocks (per segment for FAT32)
 FATFlags		rs.l	1
-FATType			rs.w	1		;0 = FAT12, 1 = FAT16, -1 = FAT32, 2 = auto
+FATType			rs.w	1		;0 = FAT12, 1 = FAT16, -1 = FAT32, -2 = exFAT, 2 = auto
 PartClaimed		rs.w	1		;1 = our partition is mounted by another
 						;handler (access errors map to 202 "in use")
 FAT32List		rs.b	12		;embedded struct List
@@ -117,6 +118,7 @@ NewObject		rs.l	1
 
 ;FileHandleExtensions
 FileList		rs.b	12		;embedded struct List
+RecordList		rs.l	1		;first struct RecordLock or 0
 
 ;volume properties
 SerialNum		rs.l	1
@@ -193,14 +195,28 @@ DirtyReady		rs.w	1		;the dirty flag is in use on this mount
 DirtyEligible		rs.w	1		;every copy of the dirty flag was clean at mount
 DirtyCycle		rs.w	1
 DirtyIO			rs.w	1
+ExBitmapClu		rs.l	1		;first cluster of the allocation bitmap
+ExBitmapLen		rs.l	1		;bitmap size in bytes
+ExUpcaseClu		rs.l	1		;first cluster of the up-case table
+ExUpcaseLen		rs.l	1		;up-case table size in bytes
+ClusterBlocks		rs.l	1		;blocks per cluster, BlocksPerCluster is a byte
+FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
+ExUpper			rs.l	1		;up-case table in memory, 0: built-in rules
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
+ExamSizeHi		rs.l	1		;full size of the last entry given by GiveFileInfo
+ExamSizeLo		rs.l	1
 WantedStart		rs.l	1		;name component the units below belong to, or 0
 WantedCount		rs.w	1		;its UTF-16 units
 WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate
 WantedUp		rs.b	208		;each unit in upper case
+ExUpperSize		rs.l	1		;bytes allocated at ExUpper
+ExRanges		rs.w	1		;up-case ranges behind the first 512 units
+ExUpcaseSum		rs.l	1		;TableChecksum of the up-case table
 EscChar			rs.b	1		;escape character of names, 0 for none, Control n
 			rs.b	1		;unused
+ExCarryNum		rs.w	1		;entries in ExCarryBuf a new exFAT set takes over
+ExCarryBuf		rs.b	512		;entries of a set behind its names, 16 * 32 bytes
 
 ;total size
 VarsSizeof		rs.b	0
@@ -220,6 +236,7 @@ VarsSizeof		rs.b	0
 ;@show bytes	Partition	size = TotalBlocks*BlockSize
 ;@show bytes	Partition	cluster size = ClusterSize
 ;@show yesno	Partition	mounted by another handler = PartClaimed
+;@show bytes	Partition	allocation bitmap = ExBitmapLen
 ;@show text	Volume		name = LastVolName
 ;@show hex	Volume		serial number = SerialNum
 ;@show id	Volume		disk type = DiskType
@@ -234,6 +251,7 @@ VarsSizeof		rs.b	0
 ;@show yesno	Names		[unicode] table = CodePage
 ;@show yesno	Names		[oem] table = OemPage
 ;@show text	Names		escape character = EscChar
+;@show yesno	Names		volume up-case table = ExUpper
 ;@show doserr	Errors		last DOS error = ErrorNum
 ;@show ioerr	Errors		last read = LastReadError
 ;@show dec	Errors		last block read = LastReadBlock

@@ -12,9 +12,10 @@ import re
 import subprocess
 import sys
 import tempfile
+from types import SimpleNamespace
 from toolchain import ROOT, RUNS
 
-PROFILES = ["fat12_1440", "fat16_32m", "fat32_128m"]
+PROFILES = ["fat12_1440", "fat16_32m", "fat32_128m", "exfat_128m"]
 CPUS = ["68000", "68020"]
 OPERATIONS = [
     ("mount", "start the handler on the volume"),
@@ -53,6 +54,7 @@ def worker(profile, cpu, driver, folder):
     import amifuse_io_ab as ab  # holds timer requests, so flushes happen where asked
     from amifuse_bridge import okay
     from amifuse_images import create_image
+    import exfat_image as ex
 
     cycles = [0]
     execute = Machine.execute
@@ -73,8 +75,13 @@ def worker(profile, cpu, driver, folder):
     )
 
     image = folder / "disk.img"
-    create_image(image, profile)
-    kwargs = {}
+    if profile.startswith("exfat"):
+        ex.mkfs(image, 128 * 1024 * 1024, "BENCH").close()
+        volume = SimpleNamespace(total_sectors=image.stat().st_size // 512, fat_bits=0)
+        kwargs = dict(volume=volume, startup="+e")
+    else:
+        create_image(image, profile)
+        kwargs = {}
 
     def settle():
         """Let the handler finish what it does after a reply, so its cycles count where they belong."""
@@ -213,6 +220,12 @@ def main():
     for profile in args.profile or PROFILES:
         for cpu in args.cpu or CPUS:
             for which, tree in trees.items():
+                if (
+                    which == "baseline"
+                    and profile.startswith("exfat")
+                    and int(names[which].split(".")[0]) < 6
+                ):
+                    continue  # releases before 6.0 do not mount exFAT
                 folder = out / f"{profile}-{cpu}-{which}"
                 folder.mkdir()
                 driver = tree / f"dist/l/{cpu}/fat95"

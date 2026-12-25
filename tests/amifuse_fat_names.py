@@ -384,29 +384,26 @@ def case_blind(b, want):
 
 
 def name_limit(b, want):
-    """A name of exactly 104 bytes with an escape is created and opened by that name; a longer one is cut before an escape the limit splits, and a % that starts no escape stays."""
+    """A name of exactly 104 bytes with an escape is created and opened by that name; a longer one is refused, also where the limit splits an escape."""
     name = "c" * 100 + "\u0416"
     assert len(escaped(name)) == 104
     b.put("/" + escaped(name), b"104")
     want[name] = b"104"
     assert b.read_file("/" + escaped(name), 100, 0) == b"104"
-    for name, kept in (
-        ("c" * 101 + escaped("\u0416"), "c" * 101),
-        ("d" * 100 + escaped("\U0001f600"), "d" * 100),
-        ("e" * 103 + "%Zq", "e" * 103 + "%"),
+    shown = sorted(e["name"] for e in b.list_dir_path("/"))
+    for name in (
+        "c" * 101 + escaped("\u0416"),
+        "d" * 100 + escaped("\U0001f600"),
+        "e" * 103 + "%Zq",
     ):
-        b.put("/" + name, kept[:1].encode())
-        want[kept] = kept[:1].encode()
-        assert b.read_file("/" + name, 100, 0) == want[kept]
-    folder = "f" * 102 + escaped("\u0416")
-    mkdir(b, "f" * 102 + "\u0416")
-    b.put("/" + folder + "/inner.txt", b"inner")
-    want["f" * 102] = None
-    want["f" * 102 + "/inner.txt"] = b"inner"
+        lock, error = b.create_dir(0, name)
+        assert (lock, error) == (0, 210), (name, lock, error)  # invalid component name
+        assert b.locate(0, name)[0] == 0, name
+    assert sorted(e["name"] for e in b.list_dir_path("/")) == shown
 
 
-def attributes(b, name):
-    """Protection bits and a date set through the escaped name reach the entry."""
+def attributes(b, name, exfat=False):
+    """Protection bits and a date set through the escaped name reach the entry; owners and plain comments fail on FAT and work on exFAT."""
     _, bname = b._alloc_bstr(escaped(name))
     b.launcher.send_packet(b.state, 21, [0, 0, bname, 5])  # ACTION_SET_PROTECT: no write, no delete
     okay(b._run_until_replies()[-1][2:])
@@ -416,6 +413,14 @@ def attributes(b, name):
     b.launcher.send_packet(b.state, 34, [0, 0, bname, stamp.addr])  # ACTION_SET_DATE
     okay(b._run_until_replies()[-1][2:])
     assert b.stat_path("/" + escaped(name))["protection"] & 5 == 5
+    want = None if exfat else (0, 209)  # FAT: no owners, only ! commands as comments
+    b.launcher.send_packet(b.state, 1036, [0, 0, bname, 1 << 16])  # ACTION_SET_OWNER
+    reply = b._run_until_replies()[-1][2:4]
+    assert reply == want if want else reply[0], reply
+    _, comment = b._alloc_bstr("a comment")
+    b.launcher.send_packet(b.state, 28, [0, 0, bname, comment])  # ACTION_SET_COMMENT
+    reply = b._run_until_replies()[-1][2:4]
+    assert reply == want if want else reply[0], reply
 
 
 STAMP = (17000, 60 * 13 + 7, 50 * 21)  # days, minutes, ticks

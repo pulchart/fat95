@@ -129,9 +129,25 @@ class ZeroWrites(unittest.TestCase):
         writes, _, after = self.zero(7, 0, 128)
         self.assertEqual((writes, after), ([], 7))
 
+    def test_exfat_without_buffer(self):
+        """fx_zero without a zero buffer clears the block in a2 first, so each block it writes is zero."""
+        h = Handler(self.image)
+        self.addCleanup(h.close)
+        h.mem.w32(FRAME - 16, 0)
+        h.mem.w32(FRAME - 20, 0)
+        h.mem.w_block(FORMAT_BUF, b"\x55" * (32 + 512))
+        for lba in range(2048 + 3, 2048 + 13):
+            h.disk[lba] = bytearray(b"\xaa" * 512)
+        h.run("fx_zero", regs={0: 3, 1: 10, 2: 77, 3: 88, 10: FORMAT_BUF, 13: FRAME})
+        writes = [lba for e, lba in h.events if e == "write"]
+        self.assertEqual(writes, list(range(2051, 2061)))
+        for lba in range(2051, 2061):
+            self.assertEqual(bytes(h.disk[lba]), bytes(512), lba)
+        self.assertEqual((h.cpu.r_reg(2), h.cpu.r_reg(3)), (77, 88))
+
 
 class ZeroBuffer(unittest.TestCase):
-    """fmd_zalloc takes 128 KiB for the zero buffer at most, and no more than the blocks before the data area."""
+    """fmd_zalloc takes 128 KiB for the zero buffer at most, and no more than the longest zero run its caller names."""
 
     @classmethod
     def setUpClass(cls):
@@ -142,12 +158,11 @@ class ZeroBuffer(unittest.TestCase):
     def tearDownClass(cls):
         cls.temp.cleanup()
 
-    def sizes(self, data_start, memory=True):
-        """Run fmd_zalloc and fmd_zfree with the data area at `data_start`; return (bytes allocated, blocks noted, bytes freed)."""
+    def sizes(self, limit, memory=True):
+        """Run fmd_zalloc for runs of at most `limit` blocks, then fmd_zfree; return (bytes allocated, blocks noted, bytes freed)."""
         h = Handler(self.image)
         self.addCleanup(h.close)
         h.set("ExecBase", 0x70000)
-        h.set("RootDirEnd", data_start)
         calls = []
 
         def alloc():
@@ -160,7 +175,7 @@ class ZeroBuffer(unittest.TestCase):
 
         h.trap(0x70000 + C["AllocMem"], alloc)
         h.trap(0x70000 + C["FreeMem"], free)
-        h.run("fmd_zalloc", regs={13: FRAME})
+        h.run("fmd_zalloc", regs={0: limit, 13: FRAME})
         blocks = h.mem.r32(FRAME - 20)
         h.run("fmd_zfree", regs={13: FRAME})
         return calls[0], blocks, calls[1] if len(calls) > 1 else None
@@ -172,6 +187,10 @@ class ZeroBuffer(unittest.TestCase):
     def test_large_volume_takes_128k(self):
         """A FAT32 volume with the data far out gets the full 128 KiB."""
         self.assertEqual(self.sizes(32768), (131072, 256, 131072))
+
+    def test_no_limit_takes_128k(self):
+        """FormatExFat names no limit (-1) and gets the full 128 KiB."""
+        self.assertEqual(self.sizes(0xFFFFFFFF), (131072, 256, 131072))
 
     def test_without_memory(self):
         """Without memory the block count stays 0 and nothing is freed."""
