@@ -117,6 +117,7 @@ NewObject		rs.l	1
 
 ;FileHandleExtensions
 FileList		rs.b	12		;embedded struct List
+RecordList		rs.l	1		;first struct RecordLock or 0
 
 ;volume properties
 SerialNum		rs.l	1

@@ -165,6 +165,7 @@ DoIO		= -456
 SendIO		= -462
 CheckIO		= -468
 WaitIO		= -474
+AbortIO		= -480
 OpenResource	= -498
 TypeOfMem	= -534
 OpenLibrary	= -552
@@ -583,6 +584,7 @@ IO_Sizeof	= 56
 IOF_QUICK	= 1
 
 ;ln_Type
+NT_MESSAGE	= 5
 NT_FREEMSG	= 6
 
 ;struct DriveGeometry
@@ -817,6 +819,23 @@ XFH_Changed		rs.w	1		;0 or 1
 			rs.w	1		;unused
 XFH_Sizeof		rs.b	0
 
+;struct RecordLock		;a record lock, or a packet that waits for one
+	rsreset
+RL_Timer		rs.b	TR_Sizeof	;timeout of a waiting one, must be first
+RL_Next			rs.l	1
+RL_File			rs.l	1		;&FileHandleExtension
+RL_Offset		rs.l	1
+RL_Length		rs.l	1
+RL_Packet		rs.l	1		;the waiting packet, 0 when locked
+RL_Shared		rs.w	1		;0 = exclusive
+RL_Sizeof		rs.b	0
+
+;LockRecord() modes
+REC_EXCLUSIVE		= 0
+REC_EXCLUSIVE_IMMED	= 1
+REC_SHARED		= 2
+REC_SHARED_IMMED	= 3
+
 ;struct BlockBuffer
 	rsreset
 BB_Node			rs.b	8		;struct MinNode for chaining in BlockList
@@ -1037,6 +1056,12 @@ s_wait:
 	bsr	IdentifyDisk
 s_getmsg:
 	move.l	S_GLOBALS(a5),a4	;safety
+	ifd	RECORDLOCKING
+	tst.l	RecordList(a4)
+	beq.s	s_norec
+	bsr	RecordTimeouts
+s_norec:
+	endif
 	move.l	pr_MsgPort(a4),a0
 	CALLEXEC GetMsg			;receive order
 	tst.l	d0
@@ -1101,6 +1126,13 @@ s_true:
 	bra.s	s_return
 
 s_unknown:
+	ifd	RECORDLOCKING
+	move.l	DP_Type(a2),d0
+	sub.l	#2008,d0
+	beq	Action2008
+	subq.l	#1,d0
+	beq	Action2009
+	endif
 	move.w	#209,ErrorNum(a4)	;"unsupported"
 	moveq.l	#FALSE,d0
 s_return:
@@ -1722,6 +1754,111 @@ Action1022:
 	bsr	SetFileSize
 	add.w	#12,sp
 	bra.w	s_return
+
+	ifd	RECORDLOCKING
+;--- ACTION_LOCK_RECORD ------------------------------------
+; a lock that has to wait keeps its packet, GrantRecords, RecordTimeouts
+; or FreeFileRecords reply to it
+
+Action2008:
+	move.l	DP_Arg1(a2),d0
+	bsr	CheckXFH
+	move.l	d0,d2
+	beq	a2008_wrong
+	move.l	d2,a0
+	move.l	XFH_XLock(a0),a0
+	move.l	VolumeNode(a4),d1
+	cmp.l	XL_Volume(a0),d1
+	bne	a2008_gone
+	moveq.l	#REC_SHARED_IMMED,d1
+	cmp.l	DP_Arg4(a2),d1
+	bcs	a2008_mode
+
+	moveq.l	#RL_Sizeof,d0
+	move.l	#MEMF_PUBLIC+MEMF_CLEAR,d1
+	CALLEXEC AllocMem
+	tst.l	d0
+	beq.s	a2008_nomem
+	move.l	d0,a3
+	move.l	d2,RL_File(a3)
+	move.l	DP_Arg2(a2),RL_Offset(a3)
+	move.l	DP_Arg3(a2),RL_Length(a3)
+	move.l	DP_Arg4(a2),d2
+	moveq.l	#REC_SHARED,d0
+	and.w	d2,d0
+	move.w	d0,RL_Shared(a3)
+	bsr	RecordConflict
+	tst.l	d0
+	bne.s	a2008_conflict
+	bsr	AddRecord
+	moveq.l	#TRUE,d0
+	bra	s_return
+
+a2008_conflict:
+	btst	#0,d2
+	bne.s	a2008_collision		;an immediate mode
+	tst.l	DP_Arg5(a2)
+	beq.s	a2008_timeout
+	move.l	a2,RL_Packet(a3)
+	bsr	AddRecord
+	bsr	StartRecordTimer
+	clr.l	DosPacket(a4)
+	bra	s_getmsg		;no reply yet
+
+a2008_collision:
+	move.w	#241,ErrorNum(a4)	;lock collision
+	bra.s	a2008_free
+a2008_timeout:
+	move.w	#242,ErrorNum(a4)	;lock timeout
+a2008_free:
+	bsr	FreeRecord
+	bra.s	a2008_false
+a2008_nomem:
+	move.w	#103,ErrorNum(a4)
+	bra.s	a2008_false
+a2008_mode:
+	move.w	#115,ErrorNum(a4)	;bad number
+	bra.s	a2008_false
+a2008_gone:
+	move.w	#218,ErrorNum(a4)	;device not mounted
+	bra.s	a2008_false
+a2008_wrong:
+	move.w	#212,ErrorNum(a4)	;object wrong type
+a2008_false:
+	moveq.l	#FALSE,d0
+	bra	s_return
+
+;--- ACTION_FREE_RECORD ------------------------------------
+
+Action2009:
+	movem.l	DP_Arg1(a2),d0-d2	;handle, offset, length
+	lea	RecordList(a4),a1
+a2009_loop:
+	move.l	(a1),a3
+	move.l	a3,d3
+	beq.s	a2009_none
+	tst.l	RL_Packet(a3)
+	bne.s	a2009_next
+	cmp.l	RL_File(a3),d0
+	bne.s	a2009_next
+	cmp.l	RL_Offset(a3),d1
+	bne.s	a2009_next
+	cmp.l	RL_Length(a3),d2
+	beq.s	a2009_found
+a2009_next:
+	lea	RL_Next(a3),a1
+	bra.s	a2009_loop
+a2009_found:
+	move.l	RL_Next(a3),(a1)
+	bsr	FreeRecord
+	bsr	GrantRecords
+	moveq.l	#TRUE,d0
+	bra	s_return
+a2009_none:
+	move.w	#240,ErrorNum(a4)	;record not locked
+	moveq.l	#FALSE,d0
+	bra	s_return
+	endif
 
 ;--- ACTION_WRITE_PROTECT ----------------------------------
 
@@ -11839,6 +11976,12 @@ CloseFile:
 	addq.l	#8,sp
 	move.l	XFH_XLock(a2),a1
 	bsr	CloseXLock
+	ifd	RECORDLOCKING
+	tst.l	RecordList(a4)
+	beq.s	cf_norec
+	bsr	FreeFileRecords
+cf_norec:
+	endif
 	move.l	a2,a1
 	bsr	MyRemove
 	moveq.l	#XFH_Sizeof,d0
@@ -11853,6 +11996,213 @@ cf_end:
 cf_debug:
 	move.l	a4,d0
 	bra.s	cf_end
+
+	ifd	RECORDLOCKING
+;*** Record locks ******************************************
+; Only other record locks look at them, reads and writes do not.
+
+;--- held lock of another handle in the way? ---------------
+; a3 <- &RecordLock; d0 -> BOOL
+
+RecordConflict:
+	movem.l	d2-d3,-(sp)
+	move.l	RL_File(a3),a0
+	move.l	XFH_XLock(a0),d2
+	move.l	RL_Length(a3),d3
+	beq.s	rcf_no
+	move.l	RecordList(a4),d0
+	bra.s	rcf_test
+rcf_loop:
+	move.l	d0,a0
+	tst.l	RL_Packet(a0)
+	bne.s	rcf_next		;waits itself
+	move.l	RL_File(a0),a1
+	cmp.l	RL_File(a3),a1
+	beq.s	rcf_next
+	cmp.l	XFH_XLock(a1),d2
+	bne.s	rcf_next		;another file
+	tst.w	RL_Shared(a0)
+	beq.s	rcf_range
+	tst.w	RL_Shared(a3)
+	bne.s	rcf_next
+rcf_range:
+	move.l	RL_Offset(a3),d1
+	sub.l	RL_Offset(a0),d1
+	bcs.s	rcf_before
+	cmp.l	RL_Length(a0),d1
+	bcs.s	rcf_yes			;starts inside the held one
+	bra.s	rcf_next
+rcf_before:
+	tst.l	RL_Length(a0)
+	beq.s	rcf_next
+	neg.l	d1
+	cmp.l	d3,d1
+	bcs.s	rcf_yes			;reaches into the held one
+rcf_next:
+	move.l	RL_Next(a0),d0
+rcf_test:
+	bne.s	rcf_loop
+rcf_no:
+	moveq.l	#FALSE,d0
+rcf_end:
+	movem.l	(sp)+,d2-d3
+	rts
+rcf_yes:
+	moveq.l	#TRUE,d0
+	bra.s	rcf_end
+
+;--- append to the list, the oldest is served first --------
+; a3 <- &RecordLock
+
+AddRecord:
+	lea	RecordList-RL_Next(a4),a0
+adr_loop:
+	move.l	RL_Next(a0),d0
+	beq.s	adr_end
+	move.l	d0,a0
+	bra.s	adr_loop
+adr_end:
+	move.l	a3,RL_Next(a0)
+	rts
+
+; a3 <- &RecordLock, not in the list
+
+FreeRecord:
+	move.l	a3,a1
+	moveq.l	#RL_Sizeof,d0
+	CALLEXEC FreeMem
+	rts
+
+;--- timeout of a waiting packet ---------------------------
+; a3 <- &RecordLock
+
+StartRecordTimer:
+	move.l	TimeRequest(a4),a0
+	move.l	MN_ReplyPort(a0),MN_ReplyPort(a3)
+	move.w	#TR_Sizeof,MN_Length(a3)
+	move.l	IO_Device(a0),IO_Device(a3)
+	move.l	IO_Unit(a0),IO_Unit(a3)
+	move.b	#NT_MESSAGE,LN_Type(a3)	;not done yet, for CheckIO
+	move.w	#TR_ADDREQUEST,IO_Command(a3)
+	move.l	RL_Packet(a3),a0
+	move.l	DP_Arg5(a0),d0		;1/50 seconds
+	moveq.l	#50,d1
+	UDIVMOD32
+	move.l	d0,TR_Seconds(a3)
+	mulu.w	#20000,d1
+	move.l	d1,TR_Micros(a3)
+	move.l	a3,a1
+	CALLEXEC SendIO
+	rts
+
+StopRecordTimer:
+	move.l	a3,a1
+	CALLEXEC CheckIO
+	tst.l	d0
+	bne.s	srt_done
+	move.l	a3,a1
+	CALLEXEC AbortIO
+srt_done:
+	move.l	a3,a1
+	CALLEXEC WaitIO
+	rts
+
+;--- reply to a waiting packet -----------------------------
+; a3 <- &RecordLock, its timer is done; d0 <- error code or 0 "locked"
+
+AnswerRecord:
+	move.l	RL_Packet(a3),a0
+	clr.l	RL_Packet(a3)
+	move.l	d0,DP_Res2(a0)
+	seq	d0
+	ext.w	d0
+	ext.l	d0			;TRUE without an error
+	move.l	d0,DP_Res1(a0)
+	bra	ReplyDosPacket
+
+;--- give waiting packets the records that are free now ----
+
+GrantRecords:
+	move.l	a3,-(sp)
+	move.l	RecordList(a4),d0
+	bra.s	grr_test
+grr_loop:
+	move.l	d0,a3
+	tst.l	RL_Packet(a3)
+	beq.s	grr_next
+	bsr	RecordConflict
+	tst.l	d0
+	bne.s	grr_next
+	bsr	StopRecordTimer
+	moveq.l	#0,d0
+	bsr	AnswerRecord
+grr_next:
+	move.l	RL_Next(a3),d0
+grr_test:
+	bne.s	grr_loop
+	move.l	(sp)+,a3
+	rts
+
+;--- refuse the packets that waited long enough ------------
+
+RecordTimeouts:
+	movem.l	a2-a3,-(sp)
+	lea	RecordList-RL_Next(a4),a2
+rto_loop:
+	move.l	RL_Next(a2),d0
+	beq.s	rto_end
+	move.l	d0,a3
+	tst.l	RL_Packet(a3)
+	beq.s	rto_next
+	move.l	a3,a1
+	CALLEXEC CheckIO
+	tst.l	d0
+	beq.s	rto_next
+	move.l	a3,a1
+	CALLEXEC WaitIO			;off the port
+	move.l	RL_Next(a3),RL_Next(a2)
+	move.l	#242,d0			;lock timeout
+	bsr	AnswerRecord
+	bsr	FreeRecord
+	bra.s	rto_loop
+rto_next:
+	move.l	a3,a2
+	bra.s	rto_loop
+rto_end:
+	movem.l	(sp)+,a2-a3
+	rts
+
+;--- a handle closes, its record locks go with it ----------
+; a2 <- &FileHandleExtension
+
+FreeFileRecords:
+	movem.l	d2/a3,-(sp)
+	lea	RecordList-RL_Next(a4),a0
+	move.l	a0,d2
+ffr_loop:
+	move.l	d2,a0
+	move.l	RL_Next(a0),d0
+	beq.s	ffr_end
+	move.l	d0,a3
+	cmp.l	RL_File(a3),a2
+	bne.s	ffr_next
+	move.l	RL_Next(a3),RL_Next(a0)
+	tst.l	RL_Packet(a3)
+	beq.s	ffr_free
+	bsr	StopRecordTimer
+	move.l	#241,d0			;lock collision
+	bsr	AnswerRecord
+ffr_free:
+	bsr	FreeRecord
+	bra.s	ffr_loop
+ffr_next:
+	move.l	a3,d2
+	bra.s	ffr_loop
+ffr_end:
+	bsr	GrantRecords
+	movem.l	(sp)+,d2/a3
+	rts
+	endif
 
 ;--- FH_Arg1 valid? ----------------------------------------
 ; d0 <- &FileHandleExtension

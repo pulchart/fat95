@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""What DOS packets answer for names longer than 104 characters, paths through a file and shared opens. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat checks the volume afterwards, on FAT12, FAT16 and FAT32.
+"""What DOS packets answer for names longer than 104 characters, paths through a file, shared opens and record locks. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat checks the volume afterwards, on FAT12, FAT16 and FAT32.
 
 Status: handler-in-the-loop tier. Needs amifuse, dosfstools and the built handler (make fat95-020).
 Run: python3 tests/amifuse_dosrules.py"""
@@ -9,6 +9,7 @@ import contextlib
 from pathlib import Path
 import random
 import tempfile
+from amifuse.fuse_fs import HandlerBridge
 from amifuse_bridge import RawFatBridge, dirty_memory
 from amifuse_images import create_image, verify_image
 from amifuse_suite import payload
@@ -16,7 +17,10 @@ from toolchain import ROOT
 
 LOCATE, DELETE, RENAME, CREATE_DIR = 8, 16, 17, 22
 READ_WRITE, OLD_FILE, NEW_FILE = 1004, 1005, 1006
-SEEK, SET_FILE_SIZE = 1008, 1022
+CLOSE, SEEK, SET_FILE_SIZE = 1007, 1008, 1022
+LOCK_RECORD, FREE_RECORD = 2008, 2009
+EXCLUSIVE, EXCLUSIVE_NOW, SHARE, SHARE_NOW = range(4)
+RECORDLOCKING = True  # what the handler is built with
 SHARED = 0xFFFFFFFE
 BEGINNING, END = 0xFFFFFFFF, 1
 LONGEST = 104  # characters of a name, MAXNAMELEN
@@ -144,6 +148,108 @@ def shared_opens(p):
             assert p.try_open("shared", second) == want, (first, second)
 
 
+class Records:
+    """Record lock packets; a reply that comes while another one is awaited is kept."""
+
+    def __init__(self, packets):
+        self.b = packets.b
+        self.answers = {}
+
+    def ask(self, kind, fh, *args):
+        b = self.b
+        return b.launcher.send_packet(b.state, kind, [b.mem.r32(fh + 36), *args])[0]
+
+    def answer(self, pkt):
+        """ "ok", the DOS error or "waits"."""
+        while pkt not in self.answers:
+            replies = HandlerBridge._run_until_replies(self.b)
+            assert not self.b.state.crashed, self.b.snapshot()
+            if not replies:
+                return "waits"
+            for _, reply, res1, res2 in replies:
+                self.answers[reply] = "ok" if res1 else res2
+        return self.answers.pop(pkt)
+
+    def wait(self, fh, offset, length, mode, ticks):
+        return self.ask(LOCK_RECORD, fh, offset, length, mode, ticks)
+
+    def lock(self, fh, offset, length, mode, ticks=0):
+        return self.answer(self.wait(fh, offset, length, mode, ticks))
+
+    def unlock(self, fh, offset, length):
+        return self.answer(self.ask(FREE_RECORD, fh, offset, length))
+
+    def close(self, fh):
+        return self.answer(self.ask(CLOSE, fh))
+
+
+def no_record_locks(p):
+    """A handler built with RECORDLOCKING=0 does not know the packets, 209, action not known."""
+    r = Records(p)
+    p.put("records", b"0123456789")
+    fh = p.open("records", READ_WRITE)[0]
+    assert r.lock(fh, 0, 5, EXCLUSIVE_NOW) == 209
+    assert r.unlock(fh, 0, 5) == 209
+    assert r.close(fh) == "ok"
+
+
+def record_locks(p):
+    """Record locks of two handles exclude each other, 241, lock collision, those of one handle nest, and a close gives them back."""
+    r, minute = Records(p), 60 * 50
+    p.put("records", b"0123456789" * 10)
+    p.put("others", b"x")
+    one, two, three = (p.open("records", m)[0] for m in (READ_WRITE, READ_WRITE, OLD_FILE))
+    other = p.open("others", READ_WRITE)[0]
+
+    assert r.lock(one, 0, 5, EXCLUSIVE_NOW) == "ok"
+    assert r.lock(two, 0, 5, SHARE_NOW) == 241
+    assert r.lock(two, 4, 10, EXCLUSIVE_NOW) == 241
+    assert r.lock(two, 5, 5, EXCLUSIVE_NOW) == "ok"
+    assert r.lock(three, 0, 0xFFFFFFFF, SHARE_NOW) == 241
+    assert r.lock(other, 0, 5, EXCLUSIVE_NOW) == "ok"
+    assert r.unlock(two, 0, 5) == 240  # record not locked
+    assert r.unlock(one, 0, 4) == 240
+    assert r.unlock(one, 0, 5) == "ok"
+    assert r.unlock(one, 0, 5) == 240
+    assert r.lock(two, 0, 5, EXCLUSIVE_NOW) == "ok"
+    assert (r.unlock(two, 0, 5), r.unlock(two, 5, 5)) == ("ok", "ok")
+
+    assert (r.lock(one, 0, 5, SHARE_NOW), r.lock(two, 0, 5, SHARE_NOW)) == ("ok", "ok")
+    assert r.lock(three, 0, 5, EXCLUSIVE_NOW) == 241
+    assert (r.unlock(one, 0, 5), r.unlock(two, 0, 5)) == ("ok", "ok")
+
+    assert [r.lock(one, 0, 5, EXCLUSIVE_NOW) for _ in range(2)] == ["ok", "ok"]
+    assert (r.unlock(one, 0, 5), r.lock(two, 0, 5, EXCLUSIVE_NOW)) == ("ok", 241)
+    assert (r.unlock(one, 0, 5), r.lock(two, 0, 5, EXCLUSIVE_NOW)) == ("ok", "ok")
+    assert r.unlock(two, 0, 5) == "ok"
+
+    assert r.lock(one, 0xFFFFFFF0, 0x100, EXCLUSIVE_NOW) == "ok"  # past 32 bits
+    assert r.lock(two, 0, 5, EXCLUSIVE_NOW) == "ok"
+    assert r.lock(two, 0xFFFFFFFF, 1, EXCLUSIVE_NOW) == 241
+    assert (r.unlock(one, 0xFFFFFFF0, 0x100), r.unlock(two, 0, 5)) == ("ok", "ok")
+    assert r.lock(one, 0, 5, 4) == 115  # bad number
+
+    assert r.lock(one, 0, 5, EXCLUSIVE) == "ok"
+    assert r.lock(two, 0, 5, EXCLUSIVE) == 242  # lock timeout
+    assert r.lock(two, 0, 5, SHARE, 25) == 242
+    assert r.unlock(two, 0, 5) == 240
+    waits = [r.wait(two, 0, 5, SHARE, minute), r.wait(three, 2, 5, SHARE, minute)]
+    assert [r.answer(w) for w in waits] == ["waits", "waits"]
+    assert p.b.read_handle(two, 5) == b"01234"  # other packets are served
+    assert r.unlock(one, 0, 5) == "ok"
+    assert [r.answer(w) for w in waits] == ["ok", "ok"]
+    assert r.lock(one, 0, 5, EXCLUSIVE_NOW) == 241
+    wait = r.wait(one, 0, 5, EXCLUSIVE, minute)
+    assert (r.answer(wait), r.unlock(two, 0, 5), r.answer(wait)) == ("waits", "ok", "waits")
+    assert (r.unlock(three, 2, 5), r.answer(wait)) == ("ok", "ok")
+
+    wait = r.wait(two, 0, 5, EXCLUSIVE, minute)
+    assert (r.answer(wait), r.close(one), r.answer(wait)) == ("waits", "ok", "ok")
+    wait = r.wait(three, 0, 5, EXCLUSIVE, minute)
+    assert (r.answer(wait), r.close(three), r.answer(wait)) == ("waits", "ok", 241)
+    assert (r.unlock(two, 0, 5), r.close(two), r.close(other)) == ("ok", "ok", "ok")
+
+
 def grown_behind(p, cluster):
     """A handle at the end of the file reads, writes and seeks right after another one appended, from an empty file, inside a cluster and on a cluster boundary."""
     first, second = payload(cluster + 700, 1), payload(300, 2)
@@ -233,6 +339,7 @@ def run(b, cluster):
     written = names_too_long(p)
     path_through_file(p)
     shared_opens(p)
+    (record_locks if RECORDLOCKING else no_record_locks)(p)
     grown_behind(p, cluster)
     seek_from_empty(p, cluster)
     resized_behind(p, cluster)
@@ -255,7 +362,12 @@ def case(driver, profile):
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--driver", type=Path, default=ROOT / "dist/l/68020/fat95")
+    ap.add_argument(
+        "--no-recordlocking", action="store_true", help="the handler is built with RECORDLOCKING=0"
+    )
     args = ap.parse_args()
+    global RECORDLOCKING
+    RECORDLOCKING = not args.no_recordlocking
     with dirty_memory():
         for profile in ("fat12_1440", "fat16_32m", "fat32_128m"):
             case(args.driver, profile)
