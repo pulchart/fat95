@@ -6101,7 +6101,15 @@ dsct_end:
 ; a0 -> flag byte, d6 -> bit, d4 -> desired clean state.
 SetCleanByte:
 	cmp.w	#-2,FATType(a4)
-	bne	scb_fat
+	beq	scb_exfat
+	tst.l	d4
+	beq.s	scb_dirty
+	bset	d6,(a0)
+	rts
+scb_dirty:
+	bclr	d6,(a0)
+	rts
+scb_exfat:
 	tst.l	d4
 	beq	scb_xdirty
 	bclr	d6,(a0)			;exFAT: clean = VolumeDirty cleared
@@ -6109,14 +6117,6 @@ SetCleanByte:
 scb_xdirty:
 	bset	d6,(a0)
 	st	112-106(a0)		;PercentInUse: not kept up to date
-	rts
-scb_fat:
-	tst.l	d4
-	beq.s	scb_dirty
-	bset	d6,(a0)
-	rts
-scb_dirty:
-	bclr	d6,(a0)
 	rts
 
 ; Preserve pending allocation changes and dirty flags in every resident copy.
@@ -6130,16 +6130,16 @@ SyncCleanCache:
 	add.l	d5,a0
 	bsr	SetCleanByte
 scc_fat:
-	cmp.w	#-2,FATType(a4)
-	beq	scc_end			;the marker is not in the FAT
 	move.l	FATBuffer(a4),d0
 	beq.s	scc_end
-	tst.w	FATType(a4)
-	bmi.s	scc_windows
 	move.l	d0,a0
+	move.w	FATType(a4),d0
+	bmi.s	scc_windows
 	add.l	d5,a0
 	bra.s	SetCleanByte
 scc_windows:
+	addq.w	#1,d0
+	bne	scc_end			;exFAT: the marker is not in the FAT
 	move.l	FAT32List(a4),a1
 scc_loop:
 	tst.l	(a1)
