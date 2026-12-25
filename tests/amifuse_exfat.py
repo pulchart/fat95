@@ -918,6 +918,47 @@ def case_attributes(driver):
             ), hex(entry.mtime)
 
 
+def case_erase(driver):
+    """!erase zeroes the free clusters and keeps the files; !scandisk, !file and !dir are refused."""
+    keep = payload(30000, 7)
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "erase.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "ERASE") as v:
+            v.add_file("KEEP.BIN", keep)
+            v.mkdir("sub")
+            v.add_file("sub/two.bin", payload(70000, 8), contiguous=False)
+            free = [c for c in range(2, v.cluster_count + 2) if not v.bit_get(c)]
+            for c in free:
+                v.write_cluster(c, b"\xdd" * v.cluster_size)
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            _, name = b._alloc_bstr("KEEP.BIN")
+            for command in ("!scandisk", "!file", "!dir", "!erase"):
+                _, text = b._alloc_bstr(command)
+                b.launcher.send_packet(b.state, 28, [0, 0, name, text])  # ACTION_SET_COMMENT
+                reply = b._run_until_replies()[-1]
+                if command != "!erase":
+                    assert reply[2] == 0, (
+                        command,
+                        reply,
+                    )  # refused; the result of !erase itself is not defined
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            assert v.read_file(tree["KEEP.BIN"], 0, len(keep)) == keep
+            assert v.read_file(tree["sub/two.bin"], 0, 70000) == payload(70000, 8)
+            assert not tree["KEEP.BIN"].is_dir and tree["sub"].is_dir
+            assert all(v.read_cluster(c) == bytes(v.cluster_size) for c in free)
+
+
 def case_contiguous_dir(driver):
     """A multi-cluster contiguous directory grows: the FAT chain appears and the size is rewritten."""
     with tempfile.TemporaryDirectory() as d:
@@ -995,6 +1036,7 @@ CASES = [
     case_write_4k_sectors,
     case_disk_full,
     case_attributes,
+    case_erase,
     case_contiguous_dir,
     case_rename_dir,
 ]
