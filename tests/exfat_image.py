@@ -88,6 +88,7 @@ class Entry:
     mtime: int
     set_pos: tuple  # (cluster, offset) of the 0x85 entry, for diagnostics
     extras: tuple = ()  # raw entries behind the name entries
+    ten_ms: tuple = (0, 0)  # Create10msIncrement, LastModified10msIncrement
 
     @property
     def contiguous(self):
@@ -247,7 +248,9 @@ class ExFat:
         )
         return [self.upcase[u] for u in units]
 
-    def entry_set(self, name, attrs, first, size, valid, flags, stamp=None, extras=()):
+    def entry_set(
+        self, name, attrs, first, size, valid, flags, stamp=None, extras=(), ten_ms=(0, 0)
+    ):
         units = struct.unpack(
             "<%dH" % (len(name.encode("utf-16-le")) // 2), name.encode("utf-16-le")
         )
@@ -258,7 +261,7 @@ class ExFat:
             names.append(struct.pack("<BB15H", 0xC1, 0, *chunk))
         count = 1 + len(names) + len(extras)
         file_entry = struct.pack(
-            "<BBHHHIIIBBbbb7x", 0x85, count, 0, attrs, 0, stamp, stamp, stamp, 0, 0, 0, 0, 0
+            "<BBHHHIIIBBbbb7x", 0x85, count, 0, attrs, 0, stamp, stamp, stamp, *ten_ms, 0, 0, 0
         )
         stream = (
             bytes([0xC0, flags, 0, len(units)])
@@ -294,9 +297,11 @@ class ExFat:
                     run = []
         return None
 
-    def add_entry(self, parent, name, attrs, first, size, valid, flags, extras=()):
+    def add_entry(self, parent, name, attrs, first, size, valid, flags, extras=(), ten_ms=(0, 0)):
         """Append a file or directory entry set to a directory (Entry or None for root)."""
-        entries = self.entry_set(name, attrs, first, size, valid, flags, extras=extras)
+        entries = self.entry_set(
+            name, attrs, first, size, valid, flags, extras=extras, ten_ms=ten_ms
+        )
         clusters = self.dir_clusters(parent)
         slots = self._find_slots(clusters, len(entries))
         while slots is None:
@@ -381,8 +386,9 @@ class ExFat:
         fill=None,
         valid=None,
         extras=(),
+        ten_ms=(0, 0),
     ):
-        """Create a file. data is written; size makes a sparse file of that length; valid sets ValidDataLength; extras are raw entries behind the names."""
+        """Create a file. data is written; size makes a sparse file of that length; valid sets ValidDataLength; extras are raw entries behind the names; ten_ms are the 10 ms increments of the creation and change time."""
         parent, name = self._locate(path)
         length = len(data) if size is None else size
         count = -(-length // self.cluster_size)
@@ -405,7 +411,15 @@ class ExFat:
         if not count:
             flags = 0
         self.add_entry(
-            parent, name, 0x20, first, length, length if valid is None else valid, flags, extras
+            parent,
+            name,
+            0x20,
+            first,
+            length,
+            length if valid is None else valid,
+            flags,
+            extras,
+            ten_ms,
         )
 
     def _write_chain(self, chain, position, blob):
@@ -460,6 +474,7 @@ class ExFat:
                     mtime,
                     ((ci, off), None),
                     tuple(group[2 + -(-length // 15) :]),
+                    (raw[20], raw[21]),
                 )
                 entry.parent_slot = (parent, [(s[0], s[1]) for s in slots[i : i + 1 + count]])
                 out.append(entry)

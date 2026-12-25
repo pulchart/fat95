@@ -779,6 +779,7 @@ XMSDE_FNLength		rs.b	1		;long name as both BStr and CStr
 XMSDE_FullName		rs.b	8*13+3		;room for 8 extensions
 XMSDE_VDL		rs.l	1		;exFAT: valid data length, low longword..
 XMSDE_VDLHi		rs.l	1		;..and high longword
+XMSDE_MMilSecs		rs.l	1		;exFAT: change time, 10 ms units 0 to 199
 XMSDE_Sizeof		rs.b	0
 
 ;MSDE_Name[0] special values
@@ -8818,9 +8819,13 @@ xlo_n2:
 xlo_ncopy:
 	move.l	(a0)+,(a1)+		;..make ExtMSDirEntry
 	dbf	d0,xlo_ncopy
+	cmp.w	#-2,FATType(a4)
+	bne.s	xlo_n3
 	move.l	12(a5),a0
 	move.l	XMSDE_VDL(a0),XL_MSDE+XMSDE_VDL(a2)
 	move.l	XMSDE_VDLHi(a0),XL_MSDE+XMSDE_VDLHi(a2)
+	move.l	XMSDE_MMilSecs(a0),XL_MSDE+XMSDE_MMilSecs(a2)
+xlo_n3:
 
 	move.l	VolumeNode(a4),a0
 	move.l	a0,XL_Volume(a2)
@@ -9332,6 +9337,7 @@ lex_clear:
 	clr.l	XMSDE_SizeHi(a2)
 	clr.l	XMSDE_VDL(a2)
 	clr.l	XMSDE_VDLHi(a2)
+	clr.l	XMSDE_MMilSecs(a2)
 	clr.l	XMSDE_ExtKey(a2)
 	clr.w	XMSDE_ExtOffset(a2)
 	move.l	LOB_NAME(a5),a0
@@ -9738,6 +9744,7 @@ MSDate2Str:
 WriteMSDE:
 	cmp.w	#-2,FATType(a4)
 	beq	ExWriteStd
+WriteMSDEFat:
 	move.l	a2,-(sp)
 	move.l	a0,a2			;&XMSDE
 	move.l	XMSDE_Key(a2),d0
@@ -9805,7 +9812,7 @@ ExWriteStd:
 	move.w	MSDE_ADate(a3),d0
 	WriteLE_W 18,a2,d0
 	move.b	MSDE_CMilSecs(a3),20(a2)
-	clr.b	21(a2)
+	move.b	XMSDE_MMilSecs(a3),21(a2)
 	clr.b	22(a2)			;UTC offsets: not valid, local time
 	clr.b	23(a2)
 	clr.b	24(a2)
@@ -10181,6 +10188,7 @@ exw_clear:
 	move.w	MSDE_ADate(a3),d0
 	WriteLE_W 18,a2,d0
 	move.b	MSDE_CMilSecs(a3),20(a2)
+	move.b	XMSDE_MMilSecs(a3),21(a2)
 
 	lea	32(a2),a0		;stream extension
 	move.b	#$c0,(a0)
@@ -10677,6 +10685,7 @@ WXU_BUF		= -8*13*2
 WriteXMSDE:
 	cmp.w	#-2,FATType(a4)
 	beq	WriteXMSDEx
+WriteXMSDEFat:
 	link.w	a5,#WXU_BUF
 	movem.l	d2-d5/a2-a3,-(sp)
 	move.l	8(a5),a3		;&source
@@ -11972,7 +11981,19 @@ rxe_nend:
 	moveq.l	#1,d0			;NoFatChain
 rxe_f1:
 	move.b	d0,MSDE_unused1(a3)
-	clr.b	MSDE_CMilSecs(a3)
+	clr.l	XMSDE_MMilSecs(a3)
+	moveq.l	#0,d0
+	move.b	20(a2),d0		;Create10msIncrement..
+	cmp.b	#199,d0
+	bls	rxe_c10
+	moveq.l	#0,d0			;..above 199 is not valid
+rxe_c10:
+	move.b	d0,MSDE_CMilSecs(a3)
+	move.b	21(a2),d0		;LastModified10msIncrement
+	cmp.b	#199,d0
+	bhi	rxe_m10
+	move.b	d0,XMSDE_MMilSecs(a3)
+rxe_m10:
 	ReadLE_W 8,a2,d0
 	move.w	d0,MSDE_CTime(a3)
 	ReadLE_W 10,a2,d0
@@ -12038,6 +12059,7 @@ rxe_clear:
 rxe_clp:
 	move.l	d1,(a1)+
 	dbf	d0,rxe_clp
+	clr.l	XMSDE_MMilSecs(a3)
 	rts
 
 ;- - volume label - - - - - - - - - - - - - - - - - - - - -
@@ -12462,11 +12484,30 @@ gfi_1:
 	FAT_TO_DOS_PROTECTION
 	move.l	d1,FIB_Protection(a3)
 
+;- - date, time  - - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	MSDE_Time(a2),d0
+	lea	FIB_Date(a3),a1
+	bsr	Date2Dos		;last changed
+
+	btst	#0,CmdFlags(a4)
+	beq.s	gfi_nocomment
+
+	pea	FIB_Comment(a3)
+	move.l	a2,-(sp)		;extra timestamps..
+	bsr	TimeMSDE2BStr		;..as comment..
+	addq.l	#8,sp
+	bra.s	gfi_sizes
+gfi_nocomment:
+	clr.w	FIB_Comment(a3)		;..or not
+
 ;- - size  - - - - - - - - - - - - - - - - - - - - - - - - -
 
+gfi_sizes:
 	move.l	MSDE_FSize(a2),d0
 	cmp.w	#-2,FATType(a4)
 	bne	gfi_size
+	bsr	ExGiveInfo		;exFAT: what FAT entries do not hold
 	btst	#4,MSDE_Flags(a2)
 	beq	gfi_file
 	moveq.l	#0,d0			;a directory has no size
@@ -12514,24 +12555,23 @@ gfi_round:
 	and.l	d1,d0
 	move.l	d0,FIB_NumBlocks(a3)	;..= used blocks
 
-;- - date, time  - - - - - - - - - - - - - - - - - - - - - -
-
-	move.l	MSDE_Time(a2),d0
-	lea	FIB_Date(a3),a1
-	bsr	Date2Dos		;last changed
-
-	btst	#0,CmdFlags(a4)
-	beq.s	gfi_nocomment
-
-	pea	FIB_Comment(a3)
-	move.l	a2,-(sp)		;extra timestamps..
-	bsr	TimeMSDE2BStr		;..as comment..
-	addq.l	#8,sp
-	bra.s	gfi_end
-gfi_nocomment:
-	clr.w	FIB_Comment(a3)		;..or not
 gfi_end:
 	movem.l	(sp)+,a2-a3
+	rts
+
+;--- exFAT: complete a File Info Block ---------------------
+; a2 <- &ExtMSDirEntry, a3 <- &FileInfoBlock; keeps d0
+
+ExGiveInfo:
+	btst	#3,MSDE_Flags(a2)
+	bne	egi_root		;the root has no set
+	move.l	d0,-(sp)
+	moveq.l	#0,d0
+	move.b	XMSDE_MMilSecs(a2),d0
+	lsr.w	#1,d0			;10 ms units -> ticks
+	add.l	d0,FIB_Date+DS_Ticks(a3)
+	move.l	(sp)+,d0
+egi_root:
 	rts
 
 ;--- examine whole dir -------------------------------------
@@ -12683,10 +12723,27 @@ exa_3:
 	bra	exa_dsize
 exa_file:
 	tst.l	EXA_MSDEBUF+XMSDE_SizeHi(a5)
-	beq	exa_size
+	beq	exa_xsize
 	moveq.l	#-1,d1			;4 Gbyte or more shows as 4 Gbyte -1
 exa_dsize:
 	move.l	d1,ED_Size(a2)		;d0 keeps MSDE_Flags for the protection
+exa_xsize:
+	cmp.w	#3,d4
+	bcs	exa_match
+	FAT_TO_DOS_PROTECTION
+	move.l	d1,ED_Prot(a2)
+	cmp.w	#4,d4
+	bcs	exa_match
+	move.l	EXA_MSDEBUF+MSDE_Time(a5),d0
+	lea	ED_Days(a2),a1
+	bsr	Date2Dos		;"last changed"..
+	moveq.l	#0,d0
+	move.b	EXA_MSDEBUF+XMSDE_MMilSecs(a5),d0
+	lsr.w	#1,d0
+	add.l	d0,ED_Ticks(a2)		;..to the tick
+	cmp.w	#5,d4
+	bcs	exa_match
+	bra	exa_comm
 exa_size:
 	cmp.w	#3,d4
 	bcs.s	exa_match
@@ -12708,6 +12765,7 @@ exa_size:
 
 ;- - extra time stamps as comment  - - - - - - - - - - - - -
 
+exa_comm:
 	btst	#0,CmdFlags(a4)
 	beq.s	exa_nocomment
 
@@ -12906,10 +12964,12 @@ txl_write:
 	move.l	d0,MSDE_Time(a0)
 txl_update:
 	move.w	d0,MSDE_ADate(a0)
+	cmp.w	#-2,FATType(a4)
+	beq	txl_exfat
 	tst.l	d2
 	bgt.s	txl_all
 
-	bsr	WriteMSDE		;write standard entry only
+	bsr	WriteMSDEFat		;write standard entry only
 txl_end:
 	move.l	(sp)+,d2
 	unlk	a5
@@ -12930,7 +12990,7 @@ txl_read:
 txl_all:
 	clr.l	-(sp)
 	move.l	a0,-(sp)
-	bsr	WriteXMSDE		;keep long Name
+	bsr	WriteXMSDEFat		;keep long Name
 	addq.l	#8,sp
 	bra.s	txl_end
 
@@ -12941,6 +13001,25 @@ txl_root:
 
 	move.l	d0,MSDE_Time(a0)	;set root date internally only
 	bra.s	txl_end
+
+txl_exfat:
+	tst.l	d2
+	bmi	txl_exstd		;read: the change time stays
+	move.l	DS_Ticks-DS_Sizeof(a5),d1
+	add.l	d1,d1
+	divu.w	#200,d1
+	swap	d1
+	move.b	d1,XMSDE_MMilSecs(a0)	;0.00 ~ 1.99 seconds
+	tst.l	d2
+	beq	txl_exstd		;write
+	clr.l	-(sp)
+	move.l	a0,-(sp)
+	bsr	WriteXMSDEx
+	addq.l	#8,sp
+	bra	txl_end
+txl_exstd:
+	bsr	ExWriteStd
+	bra	txl_end
 
 ;*** File Allocation Table *********************************
 ;--- free FAT flags ----------------------------------------
@@ -17305,6 +17384,14 @@ SetFileDate:
 	addq.l	#4,sp
 	swap	d0
 	move.l	d0,XL_MSDE+MSDE_Time(a2)
+	cmp.w	#-2,FATType(a4)
+	bne.s	sfd_write
+	move.l	-4(a5),d1		;ticks of the minute
+	add.l	d1,d1
+	divu.w	#200,d1
+	swap	d1
+	move.b	d1,XL_MSDE+XMSDE_MMilSecs(a2) ;exFAT: 0.00 ~ 1.99 seconds
+sfd_write:
 	lea	XL_MSDE(a2),a0
 	bsr	WriteMSDE
 	move.l	a2,a1
@@ -18729,26 +18816,31 @@ rob_copyback:
 	move.w	(a0)+,(a1)+
 	move.b	(a0)+,(a1)+		;copy new values: standard name,..
 
-	move.l	XL_MSDE+XMSDE_SizeHi(a2),-(sp)
-	move.l	XL_MSDE+XMSDE_VDLHi(a2),-(sp)
-	move.l	XL_MSDE+XMSDE_VDL(a2),-(sp)
-	move.l	XL_FilePosHi(a2),-(sp)
 	lea	XL_Key(a3),a0
 	lea	XL_Key(a2),a1
 	move.w	#XL_Sizeof-XL_Key,d0	;too large for moveq
+	cmp.w	#-2,FATType(a4)
+	beq	rob_xcopy
 rob_cbloop:
 	move.l	(a0)+,(a1)+		;..position pointer, full name
 	subq.w	#4,d0
 	bgt.s	rob_cbloop
-	cmp.w	#-2,FATType(a4)
-	bne	rob_nohi
-	move.l	(sp)+,XL_FilePosHi(a2)	;the file keeps its size, position..
-	move.l	(sp)+,XL_MSDE+XMSDE_VDL(a2) ;..and valid data length
+	bra	rob_hi
+rob_xcopy:
+	move.l	XL_MSDE+XMSDE_MMilSecs(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_SizeHi(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_VDLHi(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_VDL(a2),-(sp)
+	move.l	XL_FilePosHi(a2),-(sp)
+rob_xloop:
+	move.l	(a0)+,(a1)+
+	subq.w	#4,d0
+	bgt.s	rob_xloop
+	move.l	(sp)+,XL_FilePosHi(a2)	;the file keeps its size, position,..
+	move.l	(sp)+,XL_MSDE+XMSDE_VDL(a2) ;..valid data length..
 	move.l	(sp)+,XL_MSDE+XMSDE_VDLHi(a2)
 	move.l	(sp)+,XL_MSDE+XMSDE_SizeHi(a2)
-	bra	rob_hi
-rob_nohi:
-	add.w	#16,sp
+	move.l	(sp)+,XL_MSDE+XMSDE_MMilSecs(a2) ;..and change time
 rob_hi:
 
 	move.l	XL_Parent(a2),d0
