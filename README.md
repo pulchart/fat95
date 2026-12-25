@@ -244,7 +244,7 @@ The partition selector is the last byte of the DosType. The device name can be a
 | 4 | `FAT\5` (0x46415405) | `EXF\5` (0x45584605) | First MBR logical drive |
 | 5 | `FAT\6` (0x46415406) | `EXF\6` (0x45584606) | etc. |
 
-Both DosTypes mount FAT and exFAT volumes. They differ only in what Format writes, see [exFAT](#exfat).
+Both DosTypes mount FAT and exFAT volumes. They differ only in what Format writes, see [Formatting](#formatting).
 
 *Option B: device name suffix*
 
@@ -395,6 +395,38 @@ Then mount with:
 mount CF0:
 ```
 
+## Formatting
+
+Use the AmigaOS Format command, for example `Format DRIVE CF0: NAME Data QUICK`. The DosType and what the drive holds decide what Format writes:
+
+| DosType | Empty or FAT drive | exFAT drive |
+|---|---|---|
+| `FAT\<n>`, `FAT\$ff` | FAT | exFAT |
+| `EXF\<n>`, `EXF\$ff` | exFAT | exFAT |
+
+With exFAT off, Control `-e`, an `EXF` DosType fails with error 236, not implemented, and a `FAT` DosType turns an exFAT drive into FAT.
+
+FAT takes its type and cluster size from the volume size:
+
+| Volume size | Type | Cluster size |
+|---|---|---|
+| below 16 MBytes | FAT12 | smallest that fits |
+| below 1 GByte | FAT16 | smallest that fits |
+| up to 8 GBytes | FAT32 | 4 KBytes |
+| up to 16 GBytes | FAT32 | 8 KBytes |
+| up to 32 GBytes | FAT32 | 16 KBytes |
+| above 32 GBytes | FAT32 | 32 KBytes |
+
+QUICK keeps the type and cluster size of a FAT volume.
+
+exFAT clusters:
+
+| Volume size | Cluster size |
+|---|---|
+| up to 256 MBytes | 4 KBytes |
+| up to 32 GBytes | 32 KBytes |
+| above 32 GBytes | 128 KBytes |
+
 ## Special Features
 
 fat95 takes special commands from file comments, for example `filenote CF0:anyfile "!scandisk"`.
@@ -413,12 +445,7 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 The fat95 handler now understands the exFAT filesystem. The support is experimental. Control `-e` turns the detection off, and an exFAT volume then shows as not a DOS disk.
 
-exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection), and it also decides what Format writes.
-
-| DosType | Hex value | Mounts | Format writes |
-|---|---|---|---|
-| `FAT\<n>`, `FAT\$ff` | 464154xx | FAT and exFAT volumes | FAT, an exFAT volume stays exFAT |
-| `EXF\<n>`, `EXF\$ff` | 455846xx | FAT and exFAT volumes | exFAT |
+exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection). Both DosTypes, `FAT\<n>` and `EXF\<n>`, mount FAT and exFAT volumes. What Format writes is in [Formatting](#formatting).
 
 ### What works
 
@@ -427,16 +454,6 @@ exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic da
 * Change and creation times keep their ticks (1/50 second) in the 10 ms fields of exFAT.
 * Names with characters exFAT does not allow, `" * < > ? \ |` and control characters, are refused with error 210, object name invalid. A file that already has such a name opens and can be renamed.
 * Entries fat95 does not know, such as vendor extensions of other systems, are kept on rename, and a delete frees their clusters. A rename to a name too long to fit beside them fails with error 210, object name invalid.
-
-### Formatting
-
-Every `EXF` DosType formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented.
-
-| Volume size | Cluster size |
-|---|---|
-| up to 256 MBytes | 4 KBytes |
-| up to 32 GBytes | 32 KBytes |
-| above 32 GBytes | 128 KBytes |
 
 ### Protection bits, comments and owners
 
