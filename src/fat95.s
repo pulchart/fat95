@@ -9916,256 +9916,6 @@ evl_end:
 EXUP_PAGES	= 512*2			;page index
 EXUP_RANGES	= 512*2+257*2		;ranges
 
-ExFreeUpper:
-	movem.l	d0-d1/a0-a1/a6,-(sp)
-	move.l	ExUpper(a4),d0
-	beq	efu_end
-	move.l	d0,a1
-	move.l	ExUpperSize(a4),d0
-	CALLEXEC FreeMem
-	clr.l	ExUpper(a4)
-efu_end:
-	movem.l	(sp)+,d0-d1/a0-a1/a6
-	rts
-
-ExLoadUpper:
-	movem.l	d2-d3/a3,-(sp)
-	bsr	ExFreeUpper
-	tst.l	ExUpcaseClu(a4)
-	beq	elu_end			;no table
-	sub.l	a1,a1
-	bsr	ExScanUpper		;check, count the ranges
-	tst.l	d0
-	beq	elu_end
-	move.w	d1,ExRanges(a4)
-	moveq.l	#0,d0
-	move.w	d1,d0
-	lsl.l	#3,d0
-	add.l	#EXUP_RANGES,d0
-	move.l	d0,ExUpperSize(a4)
-	moveq.l	#MEMF_PUBLIC,d1
-	CALLEXEC AllocMem
-	tst.l	d0
-	beq	elu_end
-	move.l	d0,a3
-	move.l	d0,a1
-	moveq.l	#1,d0			;units 0 and 1
-	move.l	#$00020002,d2
-	move.w	#512/2-1,d1
-elu_ident:
-	move.l	d0,(a1)+		;identity map first, two units at a time
-	add.l	d2,d0
-	dbf	d1,elu_ident
-	move.l	a3,a1
-	bsr	ExScanUpper		;fill in
-	tst.l	d0
-	beq	elu_drop
-	move.w	d1,ExRanges(a4)
-	move.l	a3,a1
-	moveq.l	#0,d0
-elu_ascii:
-	move.w	d0,d1
-	cmp.w	#'a',d0
-	bcs	elu_acmp
-	cmp.w	#'z',d0
-	bhi	elu_acmp
-	sub.w	#32,d1
-elu_acmp:
-	cmp.w	(a1)+,d1
-	bne	elu_drop		;not the mandatory ASCII mapping
-	addq.w	#1,d0
-	cmp.w	#128,d0
-	bcs	elu_ascii
-	moveq.l	#0,d2
-	move.w	ExRanges(a4),d2
-	lea	EXUP_PAGES(a3),a0
-	lea	EXUP_RANGES(a3),a1
-	moveq.l	#0,d0			;page start
-	moveq.l	#0,d1			;ranges below it
-elu_page:
-	cmp.l	d2,d1
-	bcc	elu_pset
-	moveq.l	#0,d3
-	move.w	(a1),d3
-	cmp.l	d0,d3
-	bcc	elu_pset		;starts in this page or later
-	addq.l	#1,d1
-	addq.l	#8,a1
-	bra	elu_page
-elu_pset:
-	move.w	d1,(a0)+
-	add.l	#$100,d0
-	cmp.l	#$10100,d0
-	bcs	elu_page
-	move.l	a3,ExUpper(a4)
-	bra	elu_end
-elu_drop:
-	move.l	a3,a1
-	move.l	ExUpperSize(a4),d0
-	CALLEXEC FreeMem
-elu_end:
-	movem.l	(sp)+,d2-d3/a3
-	rts
-
-; a1 <- 512 words to fill, then the ranges, or 0 to check and count;
-; d0 -> BOOL (table valid), d1 -> ranges
-
-ExScanUpper:
-	movem.l	d2-d7/a2-a3,-(sp)
-	lea	-12(sp),sp
-	clr.l	8(sp)			;checksum
-	move.l	sp,a3			;scratch range for counting
-	move.l	a1,d0
-	beq	esc_start
-	lea	EXUP_RANGES-8(a1),a3	;before the first range
-esc_start:
-	moveq.l	#0,d2			;ranges
-	move.l	ExUpcaseLen(a4),d4	;bytes to go
-	beq	esc_fail		;empty
-	btst	#0,d4
-	bne	esc_fail		;odd
-	cmp.l	#$40000,d4
-	bhi	esc_fail		;longer than 2 words per unit
-	move.l	ExUpcaseClu(a4),d0
-	bsr	Cluster2Block
-	move.l	d0,d5			;block
-	moveq.l	#0,d6			;unit index
-	moveq.l	#0,d7			;1 = next word is a skip count
-esc_block:
-	tst.l	d4
-	beq	esc_done
-	move.l	a1,-(sp)
-	move.l	d5,d0
-	bsr	ReadSingle
-	move.l	(sp)+,a1
-	tst.l	d0
-	beq	esc_fail		;unreadable
-	move.l	d0,a2
-	moveq.l	#0,d3
-	move.w	BlockSize(a4),d3
-	cmp.l	d4,d3
-	bls	esc_len
-	move.l	d4,d3
-esc_len:
-	sub.l	d3,d4
-	addq.l	#1,d5
-	move.l	a1,d0
-	bne	esc_words		;checksum done in the first pass
-	move.l	d7,-(sp)
-	move.l	a2,a0
-	move.w	d3,d0
-	subq.w	#1,d0
-	move.l	12(sp),d1
-esc_sum:
-	ror.l	#1,d1
-	moveq.l	#0,d7
-	move.b	(a0)+,d7
-	add.l	d7,d1
-	dbf	d0,esc_sum
-	move.l	d1,12(sp)
-	move.l	(sp)+,d7
-esc_words:
-	lsr.l	#1,d3			;words in this block
-	subq.l	#1,d3
-	bmi	esc_block
-esc_word:
-	moveq.l	#0,d0
-	move.w	(a2)+,d0
-	ReverseW d0			;little endian
-	tst.w	d7
-	beq	esc_plain
-	moveq.l	#0,d7
-	add.l	d0,d6			;skip: identity
-	cmp.l	#$10000,d6
-	bhi	esc_fail		;run past the last unit
-	bra	esc_next
-esc_plain:
-	cmp.l	#$10000,d6
-	bcc	esc_fail		;entry past the last unit
-	cmp.w	#$ffff,d0
-	bne	esc_unit
-	cmp.l	d0,d6
-	bne	esc_mark
-	tst.w	d3
-	bne	esc_mark
-	tst.l	d4
-	beq	esc_inc			;last word: FFFF maps itself
-esc_mark:
-	moveq.l	#1,d7
-	bra	esc_next
-esc_unit:
-	cmp.l	#512,d6
-	bcc	esc_high
-	move.l	a1,d1
-	beq	esc_inc
-	move.l	d6,d1
-	add.l	d1,d1
-	move.w	d0,(a1,d1.l)
-	bra	esc_inc
-esc_high:
-	sub.w	d6,d0			;delta
-	beq	esc_inc			;unchanged
-	tst.l	d2
-	beq	esc_new
-	cmp.w	4(a3),d0
-	bne	esc_new
-	move.w	d6,d1
-	sub.w	2(a3),d1		;distance to the last unit
-	subq.w	#1,d1
-	bne	esc_two
-	tst.w	6(a3)
-	beq	esc_grow		;every unit
-	bra	esc_new
-esc_two:
-	subq.w	#1,d1
-	bne	esc_new
-	tst.w	6(a3)
-	bne	esc_grow		;every second unit
-	move.w	(a3),d1
-	cmp.w	2(a3),d1
-	bne	esc_new
-	move.w	#1,6(a3)		;a single unit becomes every second
-esc_grow:
-	move.w	d6,2(a3)
-	bra	esc_inc
-esc_new:
-	addq.l	#1,d2
-	move.l	a1,d1
-	beq	esc_put
-	cmp.w	ExRanges(a4),d2
-	bhi	esc_fail		;more than counted
-	addq.l	#8,a3
-esc_put:
-	move.w	d6,(a3)
-	move.w	d6,2(a3)
-	move.w	d0,4(a3)
-	clr.w	6(a3)
-esc_inc:
-	addq.l	#1,d6
-esc_next:
-	dbf	d3,esc_word
-	bra	esc_block
-esc_done:
-	tst.w	d7
-	bne	esc_fail		;ends in a run marker
-	cmp.l	#$10000,d6
-	bne	esc_fail		;not every unit
-	move.l	a1,d0
-	bne	esc_ok
-	move.l	8(sp),d0
-	cmp.l	ExUpcaseSum(a4),d0
-	bne	esc_fail		;TableChecksum differs
-esc_ok:
-	move.l	d2,d1
-	moveq.l	#1,d0
-	bra	esc_end
-esc_fail:
-	moveq.l	#0,d0
-esc_end:
-	lea	12(sp),sp
-	movem.l	(sp)+,d2-d7/a2-a3
-	rts
-
 ; d0 <- UTF-16 code unit; d0 -> its upper case form; registers kept
 
 ExUpperUnit:
@@ -13485,76 +13235,6 @@ rf_32scan:
 	lea	ScanFAT32(pc),a0
 	move.l	a0,BackgroundJob(a4)	;..when idle
 	bra.w	rf_end
-
-;--- exFAT volume setup ------------------------------------
-; Finds the allocation bitmap and the up-case table in the root dir
-; and schedules the free cluster count.
-
-ExFatMount:
-	movem.l	d2-d3/a2,-(sp)
-	moveq.l	#0,d0
-	move.l	d0,ExBitmapClu(a4)
-	move.l	d0,ExBitmapLen(a4)
-	move.l	d0,ExUpcaseClu(a4)
-	move.l	d0,ExUpcaseLen(a4)
-	move.l	RootCluster(a4),d0
-	bsr	Cluster2Block
-	move.l	d0,d2
-	moveq.l	#0,d3
-exm_loop:
-	move.l	d2,d0
-	beq	exm_done		;end of root dir
-	bsr	ReadDirBlock
-	tst.l	d0
-	beq	exm_done
-	move.l	d0,a2
-	add.w	d3,a2
-	move.b	(a2),d0
-	beq	exm_done		;unused: end of dir
-	cmp.b	#$81,d0
-	beq	exm_bitmap
-	cmp.b	#$82,d0
-	beq	exm_upcase
-exm_next:
-	bsr	NextMSDE
-	bra	exm_loop
-exm_bitmap:
-	btst	#0,1(a2)
-	bne	exm_next		;2. bitmap belongs to the 2. FAT
-	ReadLE_L 20,a2,d0,d1
-	move.l	d0,ExBitmapClu(a4)
-	ReadLE_L 24,a2,d0,d1
-	move.l	d0,ExBitmapLen(a4)
-	bra	exm_next
-exm_upcase:
-	ReadLE_L 4,a2,d0,d1
-	move.l	d0,ExUpcaseSum(a4)
-	ReadLE_L 20,a2,d0,d1
-	move.l	d0,ExUpcaseClu(a4)
-	ReadLE_L 24,a2,d0,d1
-	move.l	d0,ExUpcaseLen(a4)
-	ReadLE_L 28,a2,d0,d1
-	tst.l	d0
-	beq	exm_next
-	clr.l	ExUpcaseLen(a4)		;4 GBytes and more: no valid table
-	bra	exm_next
-exm_done:
-	bsr	ExLoadUpper
-	moveq.l	#0,d0
-	move.l	d0,BackgroundData(a4)
-	move.l	d0,FreeClusters(a4)
-	move.l	d0,NextFreeCluster(a4)
-	tst.l	ExBitmapClu(a4)
-	beq	exm_nobitmap
-	lea	ScanExBitmap(pc),a0
-	move.l	a0,BackgroundJob(a4)	;count free clusters when idle
-	bra	exm_end
-exm_nobitmap:
-	move.l	d0,BackgroundJob(a4)
-	move.l	#ID_WRITE_PROT,DiskState(a4)
-exm_end:
-	movem.l	(sp)+,d2-d3/a2
-	rts
 
 ;--- allocation bitmap access ------------------------------
 ; The bitmap is contiguous. Bit n of the map is cluster n+2. It is read
@@ -19973,6 +19653,328 @@ _AutoRequest:
 	move.l	IntBase(a4),a6
 	jsr	-$15c(a6)
 	movem.l	(sp)+,d2-d3/a2-a3
+	rts
+
+;*** exFAT mount: up-case table and volume setup **********
+
+ExFreeUpper:
+	movem.l	d0-d1/a0-a1/a6,-(sp)
+	move.l	ExUpper(a4),d0
+	beq	efu_end
+	move.l	d0,a1
+	move.l	ExUpperSize(a4),d0
+	CALLEXEC FreeMem
+	clr.l	ExUpper(a4)
+efu_end:
+	movem.l	(sp)+,d0-d1/a0-a1/a6
+	rts
+
+ExLoadUpper:
+	movem.l	d2-d3/a3,-(sp)
+	bsr	ExFreeUpper
+	tst.l	ExUpcaseClu(a4)
+	beq	elu_end			;no table
+	sub.l	a1,a1
+	bsr	ExScanUpper		;check, count the ranges
+	tst.l	d0
+	beq	elu_end
+	move.w	d1,ExRanges(a4)
+	moveq.l	#0,d0
+	move.w	d1,d0
+	lsl.l	#3,d0
+	add.l	#EXUP_RANGES,d0
+	move.l	d0,ExUpperSize(a4)
+	moveq.l	#MEMF_PUBLIC,d1
+	CALLEXEC AllocMem
+	tst.l	d0
+	beq	elu_end
+	move.l	d0,a3
+	move.l	d0,a1
+	moveq.l	#1,d0			;units 0 and 1
+	move.l	#$00020002,d2
+	move.w	#512/2-1,d1
+elu_ident:
+	move.l	d0,(a1)+		;identity map first, two units at a time
+	add.l	d2,d0
+	dbf	d1,elu_ident
+	move.l	a3,a1
+	bsr	ExScanUpper		;fill in
+	tst.l	d0
+	beq	elu_drop
+	move.w	d1,ExRanges(a4)
+	move.l	a3,a1
+	moveq.l	#0,d0
+elu_ascii:
+	move.w	d0,d1
+	cmp.w	#'a',d0
+	bcs	elu_acmp
+	cmp.w	#'z',d0
+	bhi	elu_acmp
+	sub.w	#32,d1
+elu_acmp:
+	cmp.w	(a1)+,d1
+	bne	elu_drop		;not the mandatory ASCII mapping
+	addq.w	#1,d0
+	cmp.w	#128,d0
+	bcs	elu_ascii
+	moveq.l	#0,d2
+	move.w	ExRanges(a4),d2
+	lea	EXUP_PAGES(a3),a0
+	lea	EXUP_RANGES(a3),a1
+	moveq.l	#0,d0			;page start
+	moveq.l	#0,d1			;ranges below it
+elu_page:
+	cmp.l	d2,d1
+	bcc	elu_pset
+	moveq.l	#0,d3
+	move.w	(a1),d3
+	cmp.l	d0,d3
+	bcc	elu_pset		;starts in this page or later
+	addq.l	#1,d1
+	addq.l	#8,a1
+	bra	elu_page
+elu_pset:
+	move.w	d1,(a0)+
+	add.l	#$100,d0
+	cmp.l	#$10100,d0
+	bcs	elu_page
+	move.l	a3,ExUpper(a4)
+	bra	elu_end
+elu_drop:
+	move.l	a3,a1
+	move.l	ExUpperSize(a4),d0
+	CALLEXEC FreeMem
+elu_end:
+	movem.l	(sp)+,d2-d3/a3
+	rts
+
+; a1 <- 512 words to fill, then the ranges, or 0 to check and count;
+; d0 -> BOOL (table valid), d1 -> ranges
+
+ExScanUpper:
+	movem.l	d2-d7/a2-a3,-(sp)
+	lea	-12(sp),sp
+	clr.l	8(sp)			;checksum
+	move.l	sp,a3			;scratch range for counting
+	move.l	a1,d0
+	beq	esc_start
+	lea	EXUP_RANGES-8(a1),a3	;before the first range
+esc_start:
+	moveq.l	#0,d2			;ranges
+	move.l	ExUpcaseLen(a4),d4	;bytes to go
+	beq	esc_fail		;empty
+	btst	#0,d4
+	bne	esc_fail		;odd
+	cmp.l	#$40000,d4
+	bhi	esc_fail		;longer than 2 words per unit
+	move.l	ExUpcaseClu(a4),d0
+	bsr	Cluster2Block
+	move.l	d0,d5			;block
+	moveq.l	#0,d6			;unit index
+	moveq.l	#0,d7			;1 = next word is a skip count
+esc_block:
+	tst.l	d4
+	beq	esc_done
+	move.l	a1,-(sp)
+	move.l	d5,d0
+	bsr	ReadSingle
+	move.l	(sp)+,a1
+	tst.l	d0
+	beq	esc_fail		;unreadable
+	move.l	d0,a2
+	moveq.l	#0,d3
+	move.w	BlockSize(a4),d3
+	cmp.l	d4,d3
+	bls	esc_len
+	move.l	d4,d3
+esc_len:
+	sub.l	d3,d4
+	addq.l	#1,d5
+	move.l	a1,d0
+	bne	esc_words		;checksum done in the first pass
+	move.l	d7,-(sp)
+	move.l	a2,a0
+	move.w	d3,d0
+	subq.w	#1,d0
+	move.l	12(sp),d1
+esc_sum:
+	ror.l	#1,d1
+	moveq.l	#0,d7
+	move.b	(a0)+,d7
+	add.l	d7,d1
+	dbf	d0,esc_sum
+	move.l	d1,12(sp)
+	move.l	(sp)+,d7
+esc_words:
+	lsr.l	#1,d3			;words in this block
+	subq.l	#1,d3
+	bmi	esc_block
+esc_word:
+	moveq.l	#0,d0
+	move.w	(a2)+,d0
+	ReverseW d0			;little endian
+	tst.w	d7
+	beq	esc_plain
+	moveq.l	#0,d7
+	add.l	d0,d6			;skip: identity
+	cmp.l	#$10000,d6
+	bhi	esc_fail		;run past the last unit
+	bra	esc_next
+esc_plain:
+	cmp.l	#$10000,d6
+	bcc	esc_fail		;entry past the last unit
+	cmp.w	#$ffff,d0
+	bne	esc_unit
+	cmp.l	d0,d6
+	bne	esc_mark
+	tst.w	d3
+	bne	esc_mark
+	tst.l	d4
+	beq	esc_inc			;last word: FFFF maps itself
+esc_mark:
+	moveq.l	#1,d7
+	bra	esc_next
+esc_unit:
+	cmp.l	#512,d6
+	bcc	esc_high
+	move.l	a1,d1
+	beq	esc_inc
+	move.l	d6,d1
+	add.l	d1,d1
+	move.w	d0,(a1,d1.l)
+	bra	esc_inc
+esc_high:
+	sub.w	d6,d0			;delta
+	beq	esc_inc			;unchanged
+	tst.l	d2
+	beq	esc_new
+	cmp.w	4(a3),d0
+	bne	esc_new
+	move.w	d6,d1
+	sub.w	2(a3),d1		;distance to the last unit
+	subq.w	#1,d1
+	bne	esc_two
+	tst.w	6(a3)
+	beq	esc_grow		;every unit
+	bra	esc_new
+esc_two:
+	subq.w	#1,d1
+	bne	esc_new
+	tst.w	6(a3)
+	bne	esc_grow		;every second unit
+	move.w	(a3),d1
+	cmp.w	2(a3),d1
+	bne	esc_new
+	move.w	#1,6(a3)		;a single unit becomes every second
+esc_grow:
+	move.w	d6,2(a3)
+	bra	esc_inc
+esc_new:
+	addq.l	#1,d2
+	move.l	a1,d1
+	beq	esc_put
+	cmp.w	ExRanges(a4),d2
+	bhi	esc_fail		;more than counted
+	addq.l	#8,a3
+esc_put:
+	move.w	d6,(a3)
+	move.w	d6,2(a3)
+	move.w	d0,4(a3)
+	clr.w	6(a3)
+esc_inc:
+	addq.l	#1,d6
+esc_next:
+	dbf	d3,esc_word
+	bra	esc_block
+esc_done:
+	tst.w	d7
+	bne	esc_fail		;ends in a run marker
+	cmp.l	#$10000,d6
+	bne	esc_fail		;not every unit
+	move.l	a1,d0
+	bne	esc_ok
+	move.l	8(sp),d0
+	cmp.l	ExUpcaseSum(a4),d0
+	bne	esc_fail		;TableChecksum differs
+esc_ok:
+	move.l	d2,d1
+	moveq.l	#1,d0
+	bra	esc_end
+esc_fail:
+	moveq.l	#0,d0
+esc_end:
+	lea	12(sp),sp
+	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+
+;--- exFAT volume setup ------------------------------------
+; Finds the allocation bitmap and the up-case table in the root dir
+; and schedules the free cluster count.
+
+ExFatMount:
+	movem.l	d2-d3/a2,-(sp)
+	moveq.l	#0,d0
+	move.l	d0,ExBitmapClu(a4)
+	move.l	d0,ExBitmapLen(a4)
+	move.l	d0,ExUpcaseClu(a4)
+	move.l	d0,ExUpcaseLen(a4)
+	move.l	RootCluster(a4),d0
+	bsr	Cluster2Block
+	move.l	d0,d2
+	moveq.l	#0,d3
+exm_loop:
+	move.l	d2,d0
+	beq	exm_done		;end of root dir
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	exm_done
+	move.l	d0,a2
+	add.w	d3,a2
+	move.b	(a2),d0
+	beq	exm_done		;unused: end of dir
+	cmp.b	#$81,d0
+	beq	exm_bitmap
+	cmp.b	#$82,d0
+	beq	exm_upcase
+exm_next:
+	bsr	NextMSDE
+	bra	exm_loop
+exm_bitmap:
+	btst	#0,1(a2)
+	bne	exm_next		;2. bitmap belongs to the 2. FAT
+	ReadLE_L 20,a2,d0,d1
+	move.l	d0,ExBitmapClu(a4)
+	ReadLE_L 24,a2,d0,d1
+	move.l	d0,ExBitmapLen(a4)
+	bra	exm_next
+exm_upcase:
+	ReadLE_L 4,a2,d0,d1
+	move.l	d0,ExUpcaseSum(a4)
+	ReadLE_L 20,a2,d0,d1
+	move.l	d0,ExUpcaseClu(a4)
+	ReadLE_L 24,a2,d0,d1
+	move.l	d0,ExUpcaseLen(a4)
+	ReadLE_L 28,a2,d0,d1
+	tst.l	d0
+	beq	exm_next
+	clr.l	ExUpcaseLen(a4)		;4 GBytes and more: no valid table
+	bra	exm_next
+exm_done:
+	bsr	ExLoadUpper
+	moveq.l	#0,d0
+	move.l	d0,BackgroundData(a4)
+	move.l	d0,FreeClusters(a4)
+	move.l	d0,NextFreeCluster(a4)
+	tst.l	ExBitmapClu(a4)
+	beq	exm_nobitmap
+	lea	ScanExBitmap(pc),a0
+	move.l	a0,BackgroundJob(a4)	;count free clusters when idle
+	bra	exm_end
+exm_nobitmap:
+	move.l	d0,BackgroundJob(a4)
+	move.l	#ID_WRITE_PROT,DiskState(a4)
+exm_end:
+	movem.l	(sp)+,d2-d3/a2
 	rts
 
 	cnop	0,4
