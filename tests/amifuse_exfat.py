@@ -62,7 +62,7 @@ def examine(b, path):
     lock, err = b.locate(0, path)
     assert lock, (path, err)
     fib = b.vh.alloc.alloc_memory(260, label="FIB")
-    b.mem.w_block(fib.addr, b"\xa5" * 260)
+    b.mem.w_block(fib.addr, b"\xa5" * 224 + bytes(4) + b"\xa5" * 32)  # Examine() clears the owner
     try:
         res = dos(b, 23, lock, fib.addr >> 2)  # ACTION_EXAMINE_OBJECT
         assert res[0], (path, res)
@@ -498,7 +498,7 @@ def case_unmapped_names(driver):
 
 
 def case_escape_modes(driver):
-    """The default ^ escapes open and create names outside the character set; Control -n shows them as _, the file takes writes under that name and keeps its name, and a typed ^880 is plain text."""
+    """The default ^ escapes open and create names outside the character set; Control -n shows them as _, the file takes writes and MODE_NEWFILE under that name and keeps its name, and a typed ^880 is plain text."""
     names = {"\u0416-two.txt": b"zhe", "^880 caret.txt": b"caret"}
     with tempfile.TemporaryDirectory() as d:
         image = Path(d) / "modes.img"
@@ -528,6 +528,8 @@ def case_escape_modes(driver):
                 if lock:
                     b.free_lock(lock)
             names["\u0416-two.txt"] = b"ZHE"
+            b.put("/_ new.txt", b"rewritten")  # MODE_NEWFILE keeps the name entries
+            names["\u0100 new.txt"] = b"rewritten"
             b.put("/^881 typed.txt", b"typed")
             names["^881 typed.txt"] = b"typed"
             b.flush_volume()
@@ -564,7 +566,7 @@ def case_work_names(driver):
             names.literal_percent(b, want)
             names.name_limit(b, want)
             names.case_blind(b, want)
-            names.attributes(b, "\u0416-attr.txt")
+            names.attributes(b, "\u0416-attr.txt", exfat=True)
             b.flush_volume()
         finally:
             b.shutdown_handler()
@@ -1412,6 +1414,170 @@ def case_vendor_entries(driver):
             assert v.free_clusters() == baseline + 1, (v.free_clusters(), baseline)
 
 
+FAT95_GUID = bytes.fromhex(
+    "ee05fcc46d19944da76eeb80c43987df"
+)  # c4fc05ee-196d-4d94-a76e-eb80c43987df
+
+
+def own_entries(entry):
+    """fat95's own entries of an Entry: kind -> VendorDefined bytes behind the kind."""
+    out = {}
+    for raw in entry.extras:
+        if raw[0] == 0xE0 and raw[1] == 0 and raw[2:18] == FAT95_GUID:
+            assert raw[18] not in out, entry
+            out[raw[18]] = raw[19:]
+    return out
+
+
+def own_entry(kind, data):
+    """One of fat95's own entries, for images built in Python."""
+    return bytes([0xE0, 0]) + FAT95_GUID + bytes([kind]) + data.ljust(13, b"\0")
+
+
+def comment_of(entry):
+    """The comment fat95's own entries of an Entry hold."""
+    own = own_entries(entry)
+    length = own[0][8]
+    return b"".join(own[k] for k in sorted(own) if k)[:length]
+
+
+def case_amiga_meta(driver):
+    """Protection bits, comments and owners the attributes cannot hold go to fat95's own vendor extension entries and come back through Examine and ExAll; they go away again with the need; the set grows into free entries; entries of others stay; MODE_NEWFILE starts anew."""
+    long_comment = bytes(range(0x30, 0x30 + 79))
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "meta.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "META") as v:
+            for name in ("PLAIN.TXT", "P.TXT", "W.TXT", "D.TXT", "C.TXT", "O.TXT", "NEWFILE.TXT"):
+                v.add_file(name, name.encode())
+            v.add_file("GROW.TXT", b"grow")
+            v.add_file("NEXT.TXT", b"next")  # right behind GROW.TXT
+            v.add_file("V.TXT", b"v", extras=[vendor_extension(98)])
+            v.add_file("FULL.BIN", b"full", extras=[vendor_extension(99)] * 16)
+            v.add_file("Ж name.txt", b"zhe")
+            v.mkdir("DIR")
+            # a comment that misses its second part, an entry that owns clusters
+            v.add_file(
+                "BAD.TXT",
+                b"bad",
+                extras=[
+                    own_entry(0, struct.pack("<IHHB", 0x40, 0, 0, 20)),
+                    own_entry(1, b"thirteen byte"),
+                    bytes([0xE0, 1]) + FAT95_GUID + bytes(14),
+                ],
+            )
+            plain = v.walk()["PLAIN.TXT"].raw
+            grow = v.walk()["GROW.TXT"].set_pos
+            free = v.free_clusters()
+        b = bridge(image, driver)
+        try:
+            okay(dos(b, 21, 0, 0, bstr(b, "PLAIN.TXT"), 0x10))  # ACTION_SET_PROTECT
+            okay(dos(b, 21, 0, 0, bstr(b, "P.TXT"), 0x40))  # script bit
+            okay(dos(b, 21, 0, 0, bstr(b, "W.TXT"), 0x04))  # no writing, deleting allowed
+            okay(dos(b, 28, 0, 0, bstr(b, "C.TXT"), bstr(b, "Hello Amiga comment")))
+            okay(dos(b, 1036, 0, 0, bstr(b, "O.TXT"), 1234 << 16 | 567))  # ACTION_SET_OWNER
+            okay(dos(b, 28, 0, 0, bstr(b, "DIR"), bstr(b, "!hello is no command")))
+            assert dos(b, 28, 0, 0, bstr(b, "C.TXT"), bstr(b, b"x" * 80)) == (0, 220)
+            assert dos(b, 28, 0, 0, bstr(b, "FULL.BIN"), bstr(b, "no room")) == (0, 220)
+            okay(dos(b, 21, 0, 0, bstr(b, "FULL.BIN"), 0x40))  # attributes only
+            okay(dos(b, 28, 0, 0, bstr(b, "V.TXT"), bstr(b, "beside another")))
+            okay(dos(b, 28, 0, 0, bstr(b, "GROW.TXT"), bstr(b, long_comment)))
+            okay(dos(b, 21, 0, 0, bstr(b, "GROW.TXT"), 0x0A))  # r and e off
+            assert b.read_file("/GROW.TXT", 10, 0) == b"grow"
+            for path, prot, comment, owner in (
+                ("PLAIN.TXT", 0x10, b"", (0, 0)),
+                ("P.TXT", 0x40, b"", (0, 0)),
+                ("W.TXT", 0x04, b"", (0, 0)),
+                ("C.TXT", 0, b"Hello Amiga comment", (0, 0)),
+                ("O.TXT", 0, b"", (1234, 567)),
+                ("DIR", 0x10, b"!hello is no command", (0, 0)),  # archived
+                ("FULL.BIN", 0, b"", (0, 0)),
+                ("V.TXT", 0, b"beside another", (0, 0)),
+                ("GROW.TXT", 0x0A, long_comment, (0, 0)),
+                ("BAD.TXT", 0x40, b"", (0, 0)),
+            ):
+                info = examine(b, path)
+                assert (info["prot"], info["comment"], info["owner"]) == (prot, comment, owner), (
+                    path,
+                    info,
+                )
+                listed = exall(b)[path]
+                assert (listed["prot"], listed["comment"], listed["owner"]) == (
+                    prot,
+                    comment,
+                    owner,
+                ), (path, listed)
+            handle, lock = b.open_file("/W.TXT", os.O_WRONLY)
+            try:
+                assert b._write_packets(handle, b"x")[1] == 223  # the w bit refuses
+            finally:
+                done(b, handle, lock)
+            assert not b.open_file("/W.TXT", os.O_WRONLY | os.O_TRUNC)  # MODE_NEWFILE too
+            okay(dos(b, 21, 0, 0, bstr(b, "D.TXT"), 0x01))  # no deleting, writing allowed
+            handle, lock = b.open_file("/D.TXT", os.O_WRONLY)
+            try:
+                assert b.write_raw(handle, b"D") == 1
+            finally:
+                done(b, handle, lock)
+            assert b.delete_object(0, "D.TXT") == (0, 222)
+            assert dos(b, 4202)[0]  # the packets behind ACTION_SET_OWNER still answer
+            assert dos(b, 1037) == (0, 209)
+            okay(b.rename_object(0, "C.TXT", 0, "DIR/C renamed.TXT"))
+            handle, lock = b.open_file("/NEWFILE.TXT", os.O_WRONLY)
+            done(b, handle, lock)
+            okay(dos(b, 21, 0, 0, bstr(b, "NEWFILE.TXT"), 0x40))
+            b.put("/NEWFILE.TXT", b"new file")  # MODE_NEWFILE
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            assert tree["PLAIN.TXT"].extras == ()
+            assert own_entries(tree["P.TXT"])[0][:4] == struct.pack("<I", 0x40)
+            assert tree["W.TXT"].attrs & 1, tree["W.TXT"]  # read only for others
+            assert comment_of(tree["DIR/C renamed.TXT"]) == b"Hello Amiga comment"
+            assert own_entries(tree["O.TXT"])[0][4:8] == struct.pack("<HH", 1234, 567)
+            assert tree["FULL.BIN"].extras == (vendor_extension(99),) * 16
+            assert tree["V.TXT"].extras[0] == vendor_extension(98)
+            assert comment_of(tree["V.TXT"]) == b"beside another"
+            assert comment_of(tree["GROW.TXT"]) == long_comment
+            assert tree["GROW.TXT"].set_pos != grow, grow  # moved to free entries
+            assert v.read_file(tree["NEXT.TXT"]) == b"next"
+            assert tree["NEWFILE.TXT"].extras == (), tree["NEWFILE.TXT"]
+            assert v.read_file(tree["NEWFILE.TXT"]) == b"new file"
+        b = bridge(image, driver, "-n")
+        try:
+            assert examine(b, "DIR/C renamed.TXT")["comment"] == b"Hello Amiga comment"
+            assert examine(b, "GROW.TXT")["comment"] == long_comment
+            okay(dos(b, 28, 0, 0, bstr(b, "_ name.txt"), bstr(b, "under -n")))
+            okay(dos(b, 21, 0, 0, bstr(b, "PLAIN.TXT"), 0))
+            okay(dos(b, 21, 0, 0, bstr(b, "P.TXT"), 0))
+            okay(dos(b, 1036, 0, 0, bstr(b, "O.TXT"), 0))
+            okay(dos(b, 28, 0, 0, bstr(b, "V.TXT"), 0))
+            okay(dos(b, 28, 0, 0, bstr(b, "GROW.TXT"), bstr(b, "")))
+            okay(dos(b, 21, 0, 0, bstr(b, "GROW.TXT"), 0))
+            okay(b.delete_object(0, "DIR/C renamed.TXT"))
+            okay(b.delete_object(0, "W.TXT"))  # the d bit allows it
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name in ("PLAIN.TXT", "P.TXT", "O.TXT", "GROW.TXT"):
+                assert tree[name].extras == (), (name, tree[name].extras)
+            assert tree["PLAIN.TXT"].raw == plain
+            assert tree["V.TXT"].extras == (vendor_extension(98),)
+            assert comment_of(tree["Ж name.txt"]) == b"under -n"
+            assert "DIR/C renamed.TXT" not in tree and "W.TXT" not in tree
+            assert v.read_file(tree["D.TXT"]) == b"D.TXT"  # one byte rewritten in place
+            assert v.free_clusters() == free + 2, (v.free_clusters(), free)
+
+
 def examine64(b, kind, arg1, fib=None):
     """Send ACTION_EXAMINE_OBJECT64/NEXT64/FH64 (26408-26410), return (res1, res2, the 260-byte block)."""
     if fib is None:
@@ -1953,6 +2119,7 @@ CASES = [
     case_contiguous_dir,
     case_rename_dir,
     case_vendor_entries,
+    case_amiga_meta,
     case_unmapped_names,
     case_forbidden_names,
     case_work_names,

@@ -125,6 +125,10 @@ CLRQ	macro				;clear 8 bytes at \1; \2 = zero reg, 020/000 only
 	endif
 	endm
 
+RSALIGN	macro				;round the rs counter up to a multiple of \1
+	rsset	(__RS+\1-1)&-\1
+	endm
+
 ; --- ROM-resident InitCode tunables ----------------------------
 ; When fat95 is baked into a Kickstart ROM, InitCode registers one
 ; FileSysEntry per FAT\<n> partition selector in FileSystem.resource so
@@ -779,7 +783,12 @@ XMSDE_FNLength		rs.b	1		;long name as both BStr and CStr
 XMSDE_FullName		rs.b	8*13+3		;room for 8 extensions
 XMSDE_VDL		rs.l	1		;exFAT: valid data length, low longword..
 XMSDE_VDLHi		rs.l	1		;..and high longword
-XMSDE_MMilSecs		rs.l	1		;exFAT: change time, 10 ms units 0 to 199
+XMSDE_MMilSecs		rs.b	1		;exFAT: change time, 10 ms units 0 to 199
+XMSDE_Meta		rs.b	1		;exFAT: bit 7 = fat95's own entries present,
+	RSALIGN	4
+						;bits 0-6 = comment length
+XMSDE_Prot		rs.l	1		;exFAT: protection bits of the own entry
+XMSDE_Owner		rs.l	1		;exFAT: UID << 16 + GID
 XMSDE_Sizeof		rs.b	0
 
 ;MSDE_Name[0] special values
@@ -1111,17 +1120,17 @@ s_domsg:
 	cmp.l	d1,d0
 	bcs.s	s_unknown
 
-	moveq.l	#1036+35-1004-5,d1
+	moveq.l	#1037+35-1004-5,d1
 	cmp.l	d1,d0
 	bcs.s	s_jump
 
-	sub.l	#4200-1036,d0
+	sub.l	#4200-1037,d0
 	bcs.s	s_unknown
 
 	cmp.l	d1,d0
 	bcs.s	s_unknown
 
-	moveq.l	#4203+1036+35-4200-1004-5,d1
+	moveq.l	#4203+1037+35-4200-1004-5,d1
 	cmp.l	d1,d0
 	bcc	s_try64
 s_jump:
@@ -1296,7 +1305,7 @@ s_tab:
 	dc.w	Action33-s_tab
 	dc.w	Action34-s_tab
 
-	dc.w	Action1004-s_tab	;Action1004 to Action1035
+	dc.w	Action1004-s_tab	;Action1004 to Action1036
 	dc.w	Action1005-s_tab
 	dc.w	Action1006-s_tab
 	dc.w	Action1007-s_tab
@@ -1328,6 +1337,7 @@ s_tab:
 	dc.w	Action1033-s_tab
 	dc.w	Action1034-s_tab
 	dc.w	s_true-s_tab
+	dc.w	Action1036-s_tab
 
 	dc.w	Action4200-s_tab	;Action4200 to Action4202
 	dc.w	Action4201-s_tab
@@ -2054,6 +2064,23 @@ Action1034:
 	bsr	ExamineKey
 	addq.l	#8,sp
 a1034_end:
+	bra.w	s_return
+
+;--- ACTION_SET_OWNER, exFAT only --------------------------
+
+Action1036:
+	cmp.w	#-2,FATType(a4)
+	bne	s_unknown
+	move.l	DP_Arg2(a2),d0
+	bsr	Ok2Write
+	tst.l	d0
+	beq.w	s_return
+
+	move.l	DP_Arg4(a2),-(sp)	;UID << 16 + GID
+	move.l	DP_Arg3(a2),-(sp)
+	move.l	d0,-(sp)
+	bsr	SetOwner
+	add.w	#12,sp
 	bra.w	s_return
 
 ;--- ACTION_SERIALIZE_DISK ---------------------------------
@@ -8825,6 +8852,8 @@ xlo_ncopy:
 	move.l	XMSDE_VDL(a0),XL_MSDE+XMSDE_VDL(a2)
 	move.l	XMSDE_VDLHi(a0),XL_MSDE+XMSDE_VDLHi(a2)
 	move.l	XMSDE_MMilSecs(a0),XL_MSDE+XMSDE_MMilSecs(a2)
+	move.l	XMSDE_Prot(a0),XL_MSDE+XMSDE_Prot(a2)
+	move.l	XMSDE_Owner(a0),XL_MSDE+XMSDE_Owner(a2)
 xlo_n3:
 
 	move.l	VolumeNode(a4),a0
@@ -9338,6 +9367,7 @@ lex_clear:
 	clr.l	XMSDE_VDL(a2)
 	clr.l	XMSDE_VDLHi(a2)
 	clr.l	XMSDE_MMilSecs(a2)
+	clr.l	XMSDE_Owner(a2)
 	clr.l	XMSDE_ExtKey(a2)
 	clr.w	XMSDE_ExtOffset(a2)
 	move.l	LOB_NAME(a5),a0
@@ -10678,6 +10708,21 @@ fdp_archive\@:
 fdp_done\@:
 	endm
 
+;--- fat95's own exFAT entries ----------------------------
+; Vendor extension entries (type E0h) with the GUID below hold what the
+; attributes cannot. VendorDefined byte 0 is the kind: 0 holds the
+; protection bits (LE long), UID and GID (LE words) and the comment
+; length, 1 to 7 hold 13 bytes of the comment each.
+
+EXO_KIND	= 18
+EXO_PROT	= 19
+EXO_UID		= 23
+EXO_GID		= 25
+EXO_CLEN	= 27
+EXO_TEXT	= 19
+EXO_PART	= 13		;comment bytes per entry
+MAXCOMMENT	= 79
+
 ; <- struct ExtMSDirEntry *entry, struct DiskKey *next entry or 0;
 
 WXU_BUF		= -8*13*2
@@ -11920,8 +11965,9 @@ rxe_cks:
 	add.w	#14,d0
 	divu.w	#15,d0			;# name entries
 	addq.w	#1,d0
-	cmp.w	d4,d0
-	bhi	rxe_bad			;fewer entries than name needs
+	sub.w	d0,d4
+	bcs	rxe_bad			;fewer entries than name needs
+	move.b	d4,XMSDE_Meta(a3)	;# entries behind the names for now
 
 	moveq.l	#MAXNAMELEN,d0
 	cmp.w	d0,d5
@@ -11981,19 +12027,8 @@ rxe_nend:
 	moveq.l	#1,d0			;NoFatChain
 rxe_f1:
 	move.b	d0,MSDE_unused1(a3)
-	clr.l	XMSDE_MMilSecs(a3)
-	moveq.l	#0,d0
-	move.b	20(a2),d0		;Create10msIncrement..
-	cmp.b	#199,d0
-	bls	rxe_c10
-	moveq.l	#0,d0			;..above 199 is not valid
-rxe_c10:
-	move.b	d0,MSDE_CMilSecs(a3)
-	move.b	21(a2),d0		;LastModified10msIncrement
-	cmp.b	#199,d0
-	bhi	rxe_m10
-	move.b	d0,XMSDE_MMilSecs(a3)
-rxe_m10:
+	move.b	20(a2),MSDE_CMilSecs(a3) ;Create10msIncrement
+	move.b	21(a2),XMSDE_MMilSecs(a3) ;LastModified10msIncrement
 	ReadLE_W 8,a2,d0
 	move.w	d0,MSDE_CTime(a3)
 	ReadLE_W 10,a2,d0
@@ -12029,6 +12064,68 @@ rxe_vset:
 	move.l	d4,XMSDE_VDL(a3)
 	move.l	d5,XMSDE_VDLHi(a3)
 
+;- - fat95's own entries  - - - - - - - - - - - - - - - - -
+
+	tst.b	XMSDE_Meta(a3)
+	beq	rxe_done		;none behind the names
+	moveq.l	#0,d6
+	move.b	XMSDE_Meta(a3),d6
+	clr.b	XMSDE_Meta(a3)		;no own entries yet
+	moveq.l	#0,d0
+	move.b	35(a2),d0
+	add.w	#14,d0
+	divu.w	#15,d0			;# name entries
+	addq.w	#2,d0
+	lsl.w	#5,d0
+	lea	(a2,d0.w),a0		;&first of them
+	moveq.l	#0,d4			;comment parts found, bit per part
+	moveq.l	#-1,d5			;comment length, -1 = no own entry yet
+	subq.w	#1,d6
+rxe_own:
+	bsr	ExIsOwn
+	bne	rxe_onext
+	moveq.l	#0,d0
+	move.b	EXO_KIND(a0),d0
+	bne	rxe_part
+	tst.w	d5
+	bpl	rxe_onext		;protection entry seen already
+	ReadLE_L EXO_PROT,a0,d7,d1
+	move.l	d7,XMSDE_Prot(a3)
+	ReadLE_W EXO_UID,a0,d7
+	swap	d7
+	ReadLE_W EXO_GID,a0,d1
+	move.w	d1,d7
+	move.l	d7,XMSDE_Owner(a3)
+	moveq.l	#0,d5
+	move.b	EXO_CLEN(a0),d5
+	bra	rxe_onext
+rxe_part:
+	cmp.b	#7,d0
+	bhi	rxe_onext		;not a part fat95 writes
+	bset	d0,d4
+rxe_onext:
+	add.w	#32,a0
+	dbf	d6,rxe_own
+	tst.w	d5
+	bmi	rxe_done		;no protection entry
+	moveq.l	#MAXCOMMENT,d0
+	cmp.w	d0,d5
+	bhi	rxe_nocomm
+	moveq.l	#EXO_PART-1,d0
+	add.w	d5,d0
+	divu.w	#EXO_PART,d0		;# comment parts..
+	moveq.l	#-2,d1
+	lsl.l	d0,d1
+	not.l	d1
+	subq.l	#1,d1			;..as bits 1 to #
+	cmp.l	d1,d4
+	beq	rxe_meta
+rxe_nocomm:
+	moveq.l	#0,d5			;comment malformed: none
+rxe_meta:
+	bset	#7,d5
+	move.b	d5,XMSDE_Meta(a3)
+rxe_done:
 	moveq.l	#1,d0
 rxe_end:
 	move.l	8(a5),a0		;&DiskKey
@@ -12060,6 +12157,7 @@ rxe_clp:
 	move.l	d1,(a1)+
 	dbf	d0,rxe_clp
 	clr.l	XMSDE_MMilSecs(a3)
+	clr.l	XMSDE_Owner(a3)
 	rts
 
 ;- - volume label - - - - - - - - - - - - - - - - - - - - -
@@ -12507,7 +12605,19 @@ gfi_sizes:
 	move.l	MSDE_FSize(a2),d0
 	cmp.w	#-2,FATType(a4)
 	bne	gfi_size
-	bsr	ExGiveInfo		;exFAT: what FAT entries do not hold
+	btst	#3,MSDE_Flags(a2)
+	bne	gfi_xroot		;the root has no set
+	moveq.l	#0,d1
+	move.b	XMSDE_MMilSecs(a2),d1
+	cmp.b	#199,d1
+	bhi	gfi_xmeta		;not valid
+	lsr.w	#1,d1			;10 ms units -> ticks
+	add.l	d1,FIB_Date+DS_Ticks(a3)
+gfi_xmeta:
+	tst.b	XMSDE_Meta(a2)
+	bpl	gfi_xroot
+	bsr	ExGiveMeta		;what the own entries hold
+gfi_xroot:
 	btst	#4,MSDE_Flags(a2)
 	beq	gfi_file
 	moveq.l	#0,d0			;a directory has no size
@@ -12559,19 +12669,25 @@ gfi_end:
 	movem.l	(sp)+,a2-a3
 	rts
 
-;--- exFAT: complete a File Info Block ---------------------
+;--- exFAT: what fat95's own entries hold into a File Info Block
 ; a2 <- &ExtMSDirEntry, a3 <- &FileInfoBlock; keeps d0
 
-ExGiveInfo:
-	btst	#3,MSDE_Flags(a2)
-	bne	egi_root		;the root has no set
+ExGiveMeta:
 	move.l	d0,-(sp)
-	moveq.l	#0,d0
-	move.b	XMSDE_MMilSecs(a2),d0
-	lsr.w	#1,d0			;10 ms units -> ticks
-	add.l	d0,FIB_Date+DS_Ticks(a3)
+	move.l	a2,a0
+	bsr	ExCurProt
+	move.l	d1,FIB_Protection(a3)
+	moveq.l	#$7f,d0
+	and.b	XMSDE_Meta(a2),d0
+	beq	egm_owner		;no comment of its own
+	lea	FIB_Comment(a3),a1
+	move.b	d0,(a1)+
+	clr.b	(a1,d0.w)
+	move.l	a2,a0
+	bsr	ExReadComment
+egm_owner:
+	move.l	XMSDE_Owner(a2),FIB_OwnerUID(a3)
 	move.l	(sp)+,d0
-egi_root:
 	rts
 
 ;--- examine whole dir -------------------------------------
@@ -12731,6 +12847,11 @@ exa_xsize:
 	cmp.w	#3,d4
 	bcs	exa_match
 	FAT_TO_DOS_PROTECTION
+	tst.b	EXA_MSDEBUF+XMSDE_Meta(a5)
+	bpl	exa_xprot		;a standard set: as on FAT
+	lea	EXA_MSDEBUF(a5),a0
+	bsr	ExCurProt
+exa_xprot:
 	move.l	d1,ED_Prot(a2)
 	cmp.w	#4,d4
 	bcs	exa_match
@@ -12739,11 +12860,53 @@ exa_xsize:
 	bsr	Date2Dos		;"last changed"..
 	moveq.l	#0,d0
 	move.b	EXA_MSDEBUF+XMSDE_MMilSecs(a5),d0
+	cmp.b	#199,d0
+	bhi	exa_xcomm		;not valid
 	lsr.w	#1,d0
 	add.l	d0,ED_Ticks(a2)		;..to the tick
+exa_xcomm:
 	cmp.w	#5,d4
 	bcs	exa_match
-	bra	exa_comm
+	moveq.l	#$7f,d0
+	and.b	EXA_MSDEBUF+XMSDE_Meta(a5),d0
+	beq	exa_xstamp		;no comment of its own
+	moveq.l	#2+3,d1
+	add.l	d0,d1
+	and.w	#-4,d1			;BStr, NUL, longword aligned
+	sub.l	d1,d2
+	bcs	exa_overrun
+	move.l	a3,a1
+	add.l	d1,a3
+	move.b	d0,(a1)+
+	move.l	a1,ED_Comment(a2)
+	clr.b	(a1,d0.w)
+	lea	EXA_MSDEBUF(a5),a0
+	bsr	ExReadComment
+	bra	exa_xowner
+exa_xstamp:
+	tst.b	EXA_MSDEBUF+XMSDE_Meta(a5)
+	bpl	exa_comm		;no own entry: as on FAT
+	btst	#0,CmdFlags(a4)
+	beq	exa_xnone
+	moveq.l	#60,d0
+	sub.l	d0,d2
+	bcs	exa_overrun
+	move.l	a3,d1
+	addq.l	#1,d1
+	move.l	d1,ED_Comment(a2)
+	move.l	a3,-(sp)
+	add.l	d0,a3
+	pea	EXA_MSDEBUF(a5)
+	bsr	TimeMSDE2BStr		;extra time stamps
+	addq.l	#8,sp
+	bra	exa_xowner
+exa_xnone:
+	clr.l	ED_Comment(a2)
+exa_xowner:
+	cmp.w	#6,d4
+	bcs	exa_match
+	move.l	EXA_MSDEBUF+XMSDE_Owner(a5),ED_OwnerUID(a2)
+	bra	exa_match		;own entries present here
 exa_size:
 	cmp.w	#3,d4
 	bcs.s	exa_match
@@ -12916,6 +13079,8 @@ spr_3:
 	bset	#0,d1			;..= "read only"
 spr_4:
 	move.b	d1,XL_MSDE+MSDE_Flags(a3)
+	cmp.w	#-2,FATType(a4)
+	beq	spr_exfat
 	lea	XL_MSDE(a3),a0
 	bsr	WriteMSDE
 	move.l	a3,a1
@@ -12930,9 +13095,45 @@ spr_error:
 	moveq.l	#FALSE,d0
 	bra.s	spr_end
 
+spr_exfat:
+	move.l	16(a5),XL_MSDE+XMSDE_Prot(a3) ;all bits, in own entries if need be
+	tst.b	XL_MSDE+XMSDE_Meta(a3)
+	bmi	spr_meta
+	clr.l	XL_MSDE+XMSDE_Owner(a3)	;valid with own entries only
+spr_meta:
+	move.l	a3,a0
+	sub.l	a1,a1			;comment stays
+	bsr	ExSetMeta
+	move.l	d0,-(sp)
+	move.l	a3,a1
+	bsr	CloseXLock
+	move.l	(sp)+,d0
+	bra.s	spr_end
+
+;--- set owner, exFAT --------------------------------------
+; <- struct XLock *base dir, BPTR_BSTR Name, ULONG UID << 16 + GID;
+; -> BOOL ok;
+
+SetOwner:
+	link.w	a5,#0
+	move.l	a3,-(sp)
+	pea	INTERNAL_MODE&EXCLUSIVE_LOCK
+	move.l	12(a5),-(sp)
+	move.l	8(a5),-(sp)
+	bsr	LocateObj
+	add.w	#12,sp
+	tst.l	d0
+	beq.s	spr_error		;Object not found
+	move.l	d0,a3
+	lea	XL_MSDE(a3),a0
+	bsr	ExCurProt
+	move.l	d1,XL_MSDE+XMSDE_Prot(a3)
+	move.l	16(a5),XL_MSDE+XMSDE_Owner(a3)
+	bra.s	spr_meta
+
 ;--- set datestamps ----------------------------------------
 ; <- struct XLock *xl, LONG mode;
-; mode: 0 = read, 1 = write, 2 = Init
+; mode: 0 = read, 1 = write, 2 = Init, 3 = Init keeping the exFAT set
 
 TouchXLock:
 	link.w	a5,#-DS_Sizeof
@@ -13010,8 +13211,14 @@ txl_exfat:
 	divu.w	#200,d1
 	swap	d1
 	move.b	d1,XMSDE_MMilSecs(a0)	;0.00 ~ 1.99 seconds
-	tst.l	d2
-	beq	txl_exstd		;write
+	subq.l	#1,d2
+	bmi	txl_exstd		;write
+	beq	txl_exall		;init
+	sub.w	#XL_MSDE,a0		;init keeping the set: &XLock
+	sub.l	a1,a1
+	bsr	ExSetMeta		;name entries byte for byte
+	bra	txl_end
+txl_exall:
 	clr.l	-(sp)
 	move.l	a0,-(sp)
 	bsr	WriteXMSDEx
@@ -14823,24 +15030,28 @@ of_close:
 
 of_xfreeold:
 	move.l	d2,a0
-	lea	XL_MSDE(a0),a0
-	bsr	ExGetExtras
-	tst.l	d0
-	bmi	of_close
-	move.l	d0,-(sp)
-	move.l	d2,a0
+	tst.b	XL_MSDE+XMSDE_Meta(a0)
+	bpl	of_xfree		;read only refuses below
+	btst	#0,XL_MSDE+MSDE_Flags(a0)
+	beq	of_xfree
+	moveq.l	#2,d0
+	bsr	ExMayDo			;the w bit of the own entry
+	beq	of_xfree
+	move.w	#223,ErrorNum(a4)	;file write protected
+	bra	of_close
+of_xfree:
 	bsr	FreeObj			;overwrite old object
-	move.l	(sp)+,d1
 	tst.w	d0
 	beq	of_close
-	move.w	d1,ExCarryNum(a4)	;the rewritten set keeps them
 	move.l	d2,a0
 	move.b	#$20,XL_MSDE+MSDE_Flags(a0)
-	pea	2.w			;set 3 times
+	clr.l	XL_MSDE+XMSDE_Prot(a0)
+	clr.l	XL_MSDE+XMSDE_Owner(a0)
+	and.b	#$80,XL_MSDE+XMSDE_Meta(a0) ;own entries go, the rest stays
+	pea	3.w			;set 3 times, keep the set
 	move.l	a0,-(sp)
 	bsr	TouchXLock
 	addq.l	#8,sp
-	clr.w	ExCarryNum(a4)
 	bra	of_isfile
 
 ;--- close file --------------------------------------------
@@ -15899,6 +16110,9 @@ wtf_1:
 wtf_2:
 	btst	#0,XL_MSDE+MSDE_Flags(a0)
 	beq.s	wtf_start
+	moveq.l	#2,d0
+	bsr	ExMayDo			;exFAT: the w bit of the own entry
+	beq	wtf_start
 
 	move.w	#223,ErrorNum(a4)	;..file is read only
 wtf_end:
@@ -16429,6 +16643,7 @@ SetFileSize:
 
 	btst	#0,XL_MSDE+MSDE_Flags(a3)
 	bne.w	sfs_fileprot		;..file read only
+sfs_rwok:
 
 	move.l	FileList(a4),d2
 	moveq.l	#0,d1
@@ -16647,8 +16862,12 @@ sfs_diskprot:
 	move.w	#214,d0
 	bra.s	sfs_error
 sfs_fileprot:
+	move.l	a3,a0
+	moveq.l	#2,d0
+	bsr	ExMayDo			;exFAT: the w bit of the own entry
+	beq	sfs_rwok
 	move.w	#223,d0
-	bra.s	sfs_error
+	bra	sfs_error
 sfs_seekerr:
 	move.w	#219,d0
 sfs_error:
@@ -16707,6 +16926,7 @@ SetFileSizeEx:
 	bne	sx_diskprot
 	btst	#0,XL_MSDE+MSDE_Flags(a3)
 	bne	sx_fileprot
+sx_rwok:
 
 ;- - highest position of the other handles - - - - - - - - -
 
@@ -16968,6 +17188,10 @@ sx_diskprot:
 	move.w	#214,d0
 	bra	sx_error
 sx_fileprot:
+	move.l	a3,a0
+	moveq.l	#2,d0
+	bsr	ExMayDo			;exFAT: the w bit of the own entry
+	beq	sx_rwok
 	move.w	#223,d0
 	bra	sx_error
 sx_seekerr:
@@ -17179,7 +17403,8 @@ FreeObj:
 	bne.w	fo_inuse		;keep root dir!!!
 
 	btst	#0,d1
-	bne.w	fo_readonly		;read only
+	bne.w	fo_ro			;read only
+fo_rwok:
 
 	moveq.l	#0,d0
 	tst.w	FATType(a4)
@@ -17286,6 +17511,13 @@ fo_error:
 fo_failed:
 	moveq.l	#FALSE,d0
 	bra.s	fo_end
+
+fo_ro:
+	move.l	a2,a0
+	moveq.l	#0,d0
+	bsr	ExMayDo			;exFAT: the d bit of the own entry
+	beq	fo_rwok
+	bra	fo_readonly
 
 ;--- delete dir or file ------------------------------------
 ; <- struct XLock *base dir, BPTR_BSTR Name;
@@ -17414,14 +17646,17 @@ SetComment:
 	link.w	a5,#0
 	movem.l	d2/a2,-(sp)
 	move.l	16(a5),d0
-	beq.w	sc_error		;"no comment"
+	beq.w	sc_null			;"no comment"
 
 	lsl.l	#2,d0
 	move.l	d0,a0
 	moveq.l	#0,d2
 	move.b	(a0)+,d2		;a0 = &comment
+	cmp.w	#-2,FATType(a4)
+	beq	sc_exfat
 	cmp.b	#'!',(a0)+
 	bne.w	sc_error		;not a command
+sc_command:
 
 	lea	sc_words(pc),a1
 	bsr	sc_scan
@@ -17451,7 +17686,7 @@ sc_scandisk:
 	bra.w	sc_end
 sc_erase:
 	bsr	SecurityErase
-	bra.s	sc_end
+	bra	sc_end
 sc_transform:
 	pea	INTERNAL_MODE&EXCLUSIVE_LOCK
 	move.l	12(a5),-(sp)
@@ -17521,6 +17756,73 @@ sc_error:
 	move.w	#209,ErrorNum(a4)	;for uninformed people..
 	moveq.l	#0,d0			;..we play dumb.
 	bra.s	sc_end
+
+sc_null:
+	cmp.w	#-2,FATType(a4)
+	bne	sc_error
+	moveq.l	#0,d2			;exFAT: removes the comment
+	lea	sc_words(pc),a0
+	bra	sc_excomm
+
+; exFAT: a command word after ! is a command, anything else a comment
+sc_exfat:
+	tst.w	d2
+	beq	sc_excomm		;no comment
+	cmp.b	#'!',(a0)
+	bne	sc_excomm
+	move.l	a0,-(sp)
+	addq.l	#1,a0
+	lea	sc_words(pc),a1
+	bsr	sc_scan
+	move.l	(sp)+,a0
+	tst.w	d0
+	beq	sc_excomm
+	addq.l	#1,a0
+	bra	sc_command
+sc_excomm:
+	moveq.l	#MAXCOMMENT,d0
+	cmp.w	d0,d2
+	bhi	sc_toobig
+	move.l	a0,-(sp)
+	pea	INTERNAL_MODE&EXCLUSIVE_LOCK
+	move.l	12(a5),-(sp)
+	move.l	8(a5),-(sp)
+	bsr	LocateObj
+	add.w	#12,sp
+	move.l	(sp)+,a1		;&comment
+	move.l	d0,a2
+	tst.l	d0
+	beq	sc_end			;Object in use or not found
+	lea	XL_MSDE(a2),a0
+	move.l	a1,-(sp)
+	bsr	ExCurProt
+	move.l	(sp)+,a1
+	move.l	d1,XL_MSDE+XMSDE_Prot(a2)
+	tst.b	XL_MSDE+XMSDE_Meta(a2)
+	bmi	sc_exowner
+	clr.l	XL_MSDE+XMSDE_Owner(a2)	;valid with own entries only
+sc_exowner:
+	move.b	XL_MSDE+XMSDE_Meta(a2),-(sp)
+	moveq.l	#-$80,d0
+	and.b	XL_MSDE+XMSDE_Meta(a2),d0
+	or.b	d2,d0
+	move.b	d0,XL_MSDE+XMSDE_Meta(a2) ;new comment length
+	move.l	a2,a0
+	bsr	ExSetMeta
+	tst.l	d0
+	bne	sc_exok
+	move.b	(sp),XL_MSDE+XMSDE_Meta(a2) ;old comment still there
+sc_exok:
+	addq.l	#2,sp
+	move.l	d0,d2
+	move.l	a2,a1
+	bsr	CloseXLock
+	move.l	d2,d0
+	bra	sc_end
+sc_toobig:
+	move.w	#220,ErrorNum(a4)	;comment too big
+	moveq.l	#0,d0
+	bra	sc_end
 
 ; a0 <-> &comment string
 ; a1 <-  &recognized words
@@ -18827,6 +19129,8 @@ rob_cbloop:
 	bgt.s	rob_cbloop
 	bra	rob_hi
 rob_xcopy:
+	move.l	XL_MSDE+XMSDE_Owner(a2),-(sp)
+	move.l	XL_MSDE+XMSDE_Prot(a2),-(sp)
 	move.l	XL_MSDE+XMSDE_MMilSecs(a2),-(sp)
 	move.l	XL_MSDE+XMSDE_SizeHi(a2),-(sp)
 	move.l	XL_MSDE+XMSDE_VDLHi(a2),-(sp)
@@ -18840,7 +19144,9 @@ rob_xloop:
 	move.l	(sp)+,XL_MSDE+XMSDE_VDL(a2) ;..valid data length..
 	move.l	(sp)+,XL_MSDE+XMSDE_VDLHi(a2)
 	move.l	(sp)+,XL_MSDE+XMSDE_SizeHi(a2)
-	move.l	(sp)+,XL_MSDE+XMSDE_MMilSecs(a2) ;..and change time
+	move.l	(sp)+,XL_MSDE+XMSDE_MMilSecs(a2) ;..change time..
+	move.l	(sp)+,XL_MSDE+XMSDE_Prot(a2) ;..and what its own entries hold
+	move.l	(sp)+,XL_MSDE+XMSDE_Owner(a2)
 rob_hi:
 
 	move.l	XL_Parent(a2),d0
@@ -20068,6 +20374,458 @@ exm_nobitmap:
 exm_end:
 	movem.l	(sp)+,d2-d3/a2
 	rts
+
+;*** fat95's own exFAT entries ****************************
+
+ExGuid:					;c4fc05ee-196d-4d94-a76e-eb80c43987df
+	dc.b	$ee,$05,$fc,$c4,$6d,$19,$94,$4d
+	dc.b	$a7,$6e,$eb,$80,$c4,$39,$87,$df
+
+; a0 <- &entry; Z -> one of fat95's own entries; d0/a1 trashed
+
+ExIsOwn:
+	cmp.b	#$e0,(a0)
+	bne	eio_end
+	tst.b	1(a0)			;no allocation
+	bne	eio_end
+	lea	ExGuid(pc),a1
+	move.l	2(a0),d0
+	cmp.l	(a1)+,d0
+	bne	eio_end
+	move.l	6(a0),d0
+	cmp.l	(a1)+,d0
+	bne	eio_end
+	move.l	10(a0),d0
+	cmp.l	(a1)+,d0
+	bne	eio_end
+	move.l	14(a0),d0
+	cmp.l	(a1),d0
+eio_end:
+	rts
+
+; a0 <- &ExtMSDirEntry; d1 -> protection bits; d0 trashed. Hidden,
+; system, archive and read only come from the attributes, which other
+; systems change, the rest from the own entry.
+
+ExCurProt:
+	move.l	d2,-(sp)
+	move.b	MSDE_Flags(a0),d0
+	FAT_TO_DOS_PROTECTION
+	tst.b	XMSDE_Meta(a0)
+	bpl	ecp_end			;no own entry
+	move.l	XMSDE_Prot(a0),d0
+	and.l	#$ffffff4a,d0		;all but h, p, a, w and d
+	moveq.l	#5,d2
+	and.b	XMSDE_Prot+3(a0),d2
+	beq	ecp_or			;w and d as read only says
+	btst	#0,MSDE_Flags(a0)
+	beq	ecp_or			;read only cleared since
+	and.b	#$fa,d1
+	or.b	d2,d1			;only one of w and d
+ecp_or:
+	or.l	d0,d1
+ecp_end:
+	move.l	(sp)+,d2
+	rts
+
+; a0 <- struct XLock * with the read-only attribute set, d0 <- protection
+; bit, 0 = delete, 2 = write; Z -> the own entry allows it after all
+
+ExMayDo:
+	movem.l	d0-d2/a0-a1,-(sp)
+	move.l	d0,d2
+	cmp.w	#-2,FATType(a4)
+	bne	emd_no
+	lea	XL_MSDE(a0),a0
+	tst.b	XMSDE_Meta(a0)
+	bpl	emd_no			;read only as the attribute says
+	bsr	ExCurProt
+	btst	d2,d1
+	bra	emd_end
+emd_no:
+	moveq.l	#-1,d0			;Z clear: refused
+emd_end:
+	movem.l	(sp)+,d0-d2/a0-a1
+	rts
+
+; a0 <- &ExtMSDirEntry with XMSDE_Prot, XMSDE_Owner and the comment
+; length in XMSDE_Meta; d0 -> 0 when the attributes hold all of it
+
+ExNeedMeta:
+	moveq.l	#1,d0
+	tst.l	XMSDE_Owner(a0)
+	bne	enm_end
+	moveq.l	#$7f,d0
+	and.b	XMSDE_Meta(a0),d0
+	bne	enm_end
+	move.l	XMSDE_Prot(a0),d0
+	and.l	#$ffffff4a,d0		;r, e, s, group or other bits
+	bne	enm_end
+	moveq.l	#5,d0
+	and.b	XMSDE_Prot+3(a0),d0
+	beq	enm_end			;w and d both allowed..
+	subq.b	#5,d0			;..or both not
+enm_end:
+	rts
+
+; a0 <- &ExtMSDirEntry, a1 <- &buffer, d0 <- comment length;
+; copies the comment from the own entries of the set on the volume
+
+ExReadComment:
+	movem.l	d2-d6/a2-a3,-(sp)
+	move.l	a1,a3
+	move.l	d0,d5
+	move.l	XMSDE_Key(a0),d2
+	beq	erc_end
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a0),d3
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	erc_end
+	move.l	d0,a2
+	moveq.l	#0,d4
+	move.b	1(a2,d3.l),d4		;secondary count
+erc_loop:
+	subq.w	#1,d4
+	bmi	erc_end
+	bsr	NextMSDE
+	move.l	d2,d0
+	beq	erc_end
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	erc_end
+	move.l	d0,a0
+	add.w	d3,a0
+	bsr	ExIsOwn
+	bne	erc_loop
+	moveq.l	#0,d0
+	move.b	EXO_KIND(a0),d0
+	subq.w	#1,d0
+	bmi	erc_loop		;not a comment part
+	mulu.w	#EXO_PART,d0		;its offset in the comment
+	move.w	d5,d6
+	sub.w	d0,d6
+	ble	erc_loop		;beyond the comment
+	moveq.l	#EXO_PART,d1
+	cmp.w	d1,d6
+	bls	erc_n
+	move.w	d1,d6
+erc_n:
+	lea	(a3,d0.w),a1
+	lea	EXO_TEXT(a0),a0
+	subq.w	#1,d6
+erc_copy:
+	move.b	(a0)+,(a1)+
+	dbf	d6,erc_copy
+	bra	erc_loop
+erc_end:
+	movem.l	(sp)+,d2-d6/a2-a3
+	rts
+
+;--- rewrite the own entries of an exFAT set ---------------
+; Primary, stream and name entries stay byte for byte, so do entries of
+; others. Own entries follow them when XMSDE_Prot, XMSDE_Owner or the
+; comment need them; a set that grows moves to free entries. The primary
+; and stream entries are written from the XLock last.
+; a0 <- struct XLock *object, a1 <- &new comment of the length in
+; XMSDE_Meta, or 0 to keep the comment; d0 -> BOOL ok
+
+ESM_SET		= -19*32
+ESM_TEXT	= ESM_SET-7*EXO_PART-1	;room for 7 parts
+ESM_NEED	= ESM_TEXT-1
+ESM_META	= ESM_TEXT-2
+
+ExSetMeta:
+	link.w	a5,#ESM_META
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	a0,a3
+	move.l	a1,a2			;new comment
+	tst.l	XL_Parent(a3)
+	beq	esm_ok			;the root has no set
+	lea	XL_MSDE(a3),a0
+	bsr	ExNeedMeta
+	tst.l	d0
+	sne	ESM_NEED(a5)
+	bne	esm_set
+	tst.b	XL_MSDE+XMSDE_Meta(a3)
+	bmi	esm_set			;own entries to remove
+	lea	XL_MSDE(a3),a0
+	bsr	ExWriteStd		;a standard set stays one
+	bra	esm_ok
+
+;- - read the set - - - - - - - - - - - - - - - - - - - - -
+
+esm_set:
+	bsr	esm_clrtext
+	move.l	XL_Key(a3),d2
+	moveq.l	#0,d3
+	move.w	XL_Offset(a3),d3
+	move.l	d2,d0
+	beq	esm_fail
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	esm_fail
+	move.l	d0,a0
+	moveq.l	#0,d7
+	move.b	1(a0,d3.l),d7
+	addq.w	#1,d7			;entries in the set
+	moveq.l	#19,d0
+	cmp.w	d0,d7
+	bhi	esm_fail
+	moveq.l	#0,d5			;offset in ESM_SET
+	move.w	d7,d4
+	subq.w	#1,d4
+esm_read:
+	move.l	d2,d0
+	beq	esm_fail
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	esm_fail
+	move.l	d0,a0
+	add.w	d3,a0
+	lea	ESM_SET(a5),a1
+	add.w	d5,a1
+	moveq.l	#8-1,d0
+esm_rcopy:
+	move.l	(a0)+,(a1)+
+	dbf	d0,esm_rcopy
+	add.w	#32,d5
+	bsr	NextMSDE
+	dbf	d4,esm_read
+
+;- - keep the entries of others, take the comment out - - -
+
+	moveq.l	#0,d0
+	move.b	ESM_SET+32+3(a5),d0	;name length
+	add.w	#14,d0
+	divu.w	#15,d0
+	addq.w	#2,d0
+	move.w	d0,d4			;where the kept entries go
+	move.w	d0,d5			;entry looked at
+esm_scan:
+	cmp.w	d7,d5
+	bcc	esm_scanned
+	lea	ESM_SET(a5),a0
+	move.w	d5,d0
+	lsl.w	#5,d0
+	add.w	d0,a0
+	bsr	ExIsOwn
+	beq	esm_own
+	lea	ESM_SET(a5),a1
+	move.w	d4,d0
+	lsl.w	#5,d0
+	add.w	d0,a1
+	moveq.l	#8-1,d0
+esm_kcopy:
+	move.l	(a0)+,(a1)+
+	dbf	d0,esm_kcopy
+	addq.w	#1,d4
+	bra	esm_snext
+esm_own:
+	moveq.l	#0,d0
+	move.b	EXO_KIND(a0),d0
+	subq.w	#1,d0
+	bmi	esm_snext		;the protection entry is made anew
+	cmp.w	#7,d0
+	bcc	esm_snext
+	mulu.w	#EXO_PART,d0
+	lea	ESM_TEXT(a5),a1
+	add.w	d0,a1
+	lea	EXO_TEXT(a0),a0
+	moveq.l	#EXO_PART-1,d0
+esm_tcopy:
+	move.b	(a0)+,(a1)+
+	dbf	d0,esm_tcopy
+esm_snext:
+	addq.w	#1,d5
+	bra	esm_scan
+esm_scanned:
+	move.l	a2,d0
+	beq	esm_keep
+	bsr	esm_clrtext
+	moveq.l	#$7f,d1
+	and.b	XL_MSDE+XMSDE_Meta(a3),d1
+	lea	ESM_TEXT(a5),a1
+	bra	esm_cnext
+esm_ccopy:
+	move.b	(a2)+,(a1)+
+esm_cnext:
+	dbf	d1,esm_ccopy
+esm_keep:
+
+;- - own entries - - - - - - - - - - - - - - - - - - - - -
+
+	moveq.l	#0,d5			;# own entries
+	tst.b	ESM_NEED(a5)
+	beq	esm_count
+	moveq.l	#$7f,d5
+	and.b	XL_MSDE+XMSDE_Meta(a3),d5
+	add.w	#EXO_PART-1,d5
+	divu.w	#EXO_PART,d5
+	and.l	#$ffff,d5
+	addq.w	#1,d5			;protection entry and comment parts
+	move.w	d4,d0
+	add.w	d5,d0
+	cmp.w	#19,d0
+	bls	esm_count
+	moveq.l	#$7f,d0
+	and.b	XL_MSDE+XMSDE_Meta(a3),d0
+	bne	esm_toobig		;no room for the comment
+	moveq.l	#0,d5			;protection and owner: attributes only
+esm_count:
+	clr.b	ESM_META(a5)
+	tst.w	d5
+	beq	esm_built
+	moveq.l	#$7f,d0
+	and.b	XL_MSDE+XMSDE_Meta(a3),d0
+	bset	#7,d0
+	move.b	d0,ESM_META(a5)
+	lea	ESM_SET(a5),a0
+	move.w	d4,d0
+	lsl.w	#5,d0
+	add.w	d0,a0
+	lea	ESM_TEXT(a5),a2
+	moveq.l	#0,d6			;kind
+	move.w	d5,d1
+	subq.w	#1,d1
+esm_build:
+	clr.l	16(a0)
+	clr.l	20(a0)
+	clr.l	24(a0)
+	clr.l	28(a0)
+	move.w	#$e000,(a0)		;vendor extension, no allocation
+	lea	ExGuid(pc),a1
+	move.l	(a1)+,2(a0)
+	move.l	(a1)+,6(a0)
+	move.l	(a1)+,10(a0)
+	move.l	(a1),14(a0)
+	move.b	d6,EXO_KIND(a0)
+	bne	esm_part
+	move.l	XL_MSDE+XMSDE_Prot(a3),d0
+	WriteLE_L EXO_PROT,a0,d0
+	move.l	XL_MSDE+XMSDE_Owner(a3),d0
+	WriteLE_W EXO_GID,a0,d0
+	move.w	XL_MSDE+XMSDE_Owner(a3),d0
+	WriteLE_W EXO_UID,a0,d0
+	moveq.l	#$7f,d0
+	and.b	XL_MSDE+XMSDE_Meta(a3),d0
+	move.b	d0,EXO_CLEN(a0)
+	bra	esm_bnext
+esm_part:
+	lea	EXO_TEXT(a0),a1
+	moveq.l	#EXO_PART-1,d0
+esm_pcopy:
+	move.b	(a2)+,(a1)+
+	dbf	d0,esm_pcopy
+esm_bnext:
+	add.w	#32,a0
+	addq.w	#1,d6
+	dbf	d1,esm_build
+esm_built:
+	add.w	d5,d4			;entries in the new set
+	move.b	d4,ESM_SET+1(a5)
+	subq.b	#1,ESM_SET+1(a5)	;secondary count
+
+;- - write it - - - - - - - - - - - - - - - - - - - - - - -
+
+	cmp.w	d7,d4
+	bhi	esm_move
+	move.l	XL_Key(a3),d2		;same place
+	moveq.l	#0,d3
+	move.w	XL_Offset(a3),d3
+	bsr	esm_write
+	sub.w	d4,d7			;entries left over behind it
+	bra	esm_free
+esm_move:
+	moveq.l	#0,d0
+	move.w	d4,d0
+	move.l	d0,-(sp)
+	move.l	XL_Parent(a3),-(sp)
+	bsr	ExFindSlots
+	addq.l	#8,sp
+	tst.l	d0
+	beq	esm_fail
+	move.l	XL_Key(a3),-(sp)	;the old set
+	move.w	XL_Offset(a3),-(sp)
+	move.l	d0,d2
+	move.l	d1,d3
+	move.l	d2,XL_Key(a3)
+	move.w	d3,XL_Offset(a3)
+	move.l	d2,XL_MSDE+XMSDE_ExtKey(a3)
+	move.w	d3,XL_MSDE+XMSDE_ExtOffset(a3)
+	bsr	esm_write
+	moveq.l	#0,d3
+	move.w	(sp)+,d3
+	move.l	(sp)+,d2
+esm_free:
+	subq.w	#1,d7
+	bmi	esm_std
+esm_floop:
+	move.l	d2,d0
+	beq	esm_std
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	esm_std
+	bsr	BlockChanged
+	move.l	d0,a0
+	bclr	#7,(a0,d3.l)		;no longer in use
+	bsr	NextMSDE
+	dbf	d7,esm_floop
+esm_std:
+	move.b	ESM_META(a5),XL_MSDE+XMSDE_Meta(a3)
+	bmi	esm_wstd
+	clr.l	XL_MSDE+XMSDE_Owner(a3)	;the attributes hold all
+esm_wstd:
+	lea	XL_MSDE(a3),a0
+	bsr	ExWriteStd
+esm_ok:
+	moveq.l	#TRUE,d0
+esm_end:
+	movem.l	(sp)+,d2-d7/a2-a3
+	unlk	a5
+	rts
+esm_toobig:
+	move.w	#220,ErrorNum(a4)	;comment too big
+esm_fail:
+	moveq.l	#FALSE,d0
+	bra	esm_end
+
+esm_clrtext:
+	lea	ESM_TEXT(a5),a0
+	moveq.l	#7*EXO_PART-1,d0
+esm_clr:
+	clr.b	(a0)+
+	dbf	d0,esm_clr
+	rts
+
+; d4 <- # entries in ESM_SET, d2/d3 <- where they go; d2/d3 -> behind them
+
+esm_write:
+	moveq.l	#0,d5
+	move.w	d4,d6
+	subq.w	#1,d6
+esm_wloop:
+	move.l	d2,d0
+	beq	esm_wend
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	esm_wend
+	bsr	BlockChanged
+	move.l	d0,a0
+	add.w	d3,a0
+	lea	ESM_SET(a5),a1
+	add.w	d5,a1
+	moveq.l	#8-1,d0
+esm_wcopy:
+	move.l	(a1)+,(a0)+
+	dbf	d0,esm_wcopy
+	add.w	#32,d5
+	bsr	NextMSDE
+	dbf	d6,esm_wloop
+esm_wend:
+	rts
+
 
 	cnop	0,4
 
