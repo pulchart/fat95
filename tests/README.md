@@ -40,7 +40,7 @@ replacement and write/flush-failure cases; restart cycles do not repeat these.
 
 `amifuse_short_write.py` writes past disk full on FAT12, FAT16 and FAT32, frees space and writes on through the same handle; it needs dosfstools and mtools.
 
-`amifuse_dosrules.py` opens a file twice and checks reads, writes, seeks and resizes on both handles against a model; it needs dosfstools.
+`amifuse_dosrules.py` checks the errors for names over 104 characters, paths through a file and shared opens, then opens a file twice and checks reads, writes, seeks and resizes on both handles against a model; it needs dosfstools.
 
 Other image scripts run separately; see [INVENTORY.md](INVENTORY.md).
 Only `amifuse_fuse.py` needs fuse3 and access to `/dev/fuse`.

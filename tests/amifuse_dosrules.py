@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat checks the volume afterwards, on FAT12, FAT16 and FAT32.
+"""What DOS packets answer for names longer than 104 characters, paths through a file and shared opens. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat checks the volume afterwards, on FAT12, FAT16 and FAT32.
 
 Status: handler-in-the-loop tier. Needs amifuse, dosfstools and the built handler (make fat95-020).
 Run: python3 tests/amifuse_dosrules.py"""
@@ -18,7 +18,8 @@ LOCATE, DELETE, RENAME, CREATE_DIR = 8, 16, 17, 22
 READ_WRITE, OLD_FILE, NEW_FILE = 1004, 1005, 1006
 SEEK, SET_FILE_SIZE = 1008, 1022
 SHARED = 0xFFFFFFFE
-BEGINNING, CURRENT, END = 0xFFFFFFFF, 0, 1
+BEGINNING, END = 0xFFFFFFFF, 1
+LONGEST = 104  # characters of a name, MAXNAMELEN
 
 
 class Packets:
@@ -40,6 +41,22 @@ class Packets:
             return fh, "ok"
         self.b._free_fh(fh)
         return None, res[1]
+
+    def try_open(self, name, mode):
+        fh, res = self.open(name, mode)
+        if fh:
+            self.b.close_file(fh)
+        return res
+
+    def result(self, kind, *args):
+        """ "ok" or the DOS error; a returned lock is freed."""
+        res = self.send(kind, *args)
+        if res[0] and kind in (LOCATE, CREATE_DIR):
+            self.b.free_lock(res[0])
+        return "ok" if res[0] else res[1]
+
+    def names(self):
+        return sorted(e["name"] for e in self.b.list_dir_path("/"))
 
     @contextlib.contextmanager
     def handles(self, name, *modes):
@@ -73,6 +90,58 @@ class Packets:
 
     def resize(self, fh, size):
         return self.send(SET_FILE_SIZE, self.b.mem.r32(fh + 36), size, BEGINNING)[0]
+
+
+def names_too_long(p):
+    """A name over 104 characters is refused with error 210, invalid component name, where it would be created and 205, object not found, on a lookup, and never reaches the entry of its first characters."""
+    folder, file = "d" * LONGEST, "f" * LONGEST
+    assert p.result(CREATE_DIR, 0, folder) == "ok"
+    p.put(file, b"victim")
+    p.put("other", b"other")
+    listed = p.names()
+    for extra in (1, 3, 4, 100):
+        d, f = folder + "d" * extra, file + "f" * extra
+        for path in (f, "Volume:" + f, folder + "/" + f):
+            for mode in (NEW_FILE, READ_WRITE):
+                assert p.try_open(path, mode) == 210, (len(f), mode)
+            assert p.result(RENAME, 0, "other", 0, path) == 210, len(f)
+            assert p.result(CREATE_DIR, 0, path) == 210, len(f)
+            assert p.result(CREATE_DIR, 0, path + "/") == 210, len(f)
+            assert p.result(LOCATE, 0, path, SHARED) == 205, len(f)
+            assert p.try_open(path, OLD_FILE) == 205, len(f)
+            assert p.result(DELETE, 0, path) == 205, len(f)
+            assert p.result(RENAME, 0, path, 0, "x") == 205, len(f)
+        assert p.result(LOCATE, 0, d, SHARED) == 205, len(d)
+        assert p.try_open(d + "/x", NEW_FILE) == 205, len(d)
+        assert p.result(CREATE_DIR, 0, d + "/" + f) == 205, len(d)
+        assert p.names() == listed, len(f)
+        assert p.content(file) == b"victim", len(f)
+    assert p.content("v" * 150 + ":" + file) == b"victim"
+    return {file: b"victim"}
+
+
+def path_through_file(p):
+    """A file in the middle of a path is the wrong type, 212, a missing directory is not found, 205."""
+    p.put("blocker", b"blocker")
+    for path, error in (("blocker/sub", 212), ("nodir/sub", 205)):
+        assert p.result(CREATE_DIR, 0, path) == error, path
+        assert p.result(LOCATE, 0, path, SHARED) == error, path
+        assert p.result(DELETE, 0, path) == error, path
+        assert p.result(RENAME, 0, path, 0, "x") == error, path
+        assert p.result(RENAME, 0, "blocker", 0, path) == error, path
+        for mode in (OLD_FILE, READ_WRITE, NEW_FILE):
+            assert p.try_open(path, mode) == error, (path, mode)
+    assert p.content("blocker") == b"blocker"
+
+
+def shared_opens(p):
+    """MODE_OLDFILE and MODE_READWRITE share a file, MODE_NEWFILE beside either fails with 202, object in use."""
+    p.put("shared", b"shared")
+    modes = (OLD_FILE, READ_WRITE, NEW_FILE)
+    for first, second in ((a, b) for a in modes for b in modes):
+        with p.handles("shared", first):
+            want = 202 if NEW_FILE in (first, second) else "ok"
+            assert p.try_open("shared", second) == want, (first, second)
 
 
 def grown_behind(p, cluster):
@@ -161,10 +230,13 @@ def two_writers(p, seed):
 
 def run(b, cluster):
     p = Packets(b)
+    written = names_too_long(p)
+    path_through_file(p)
+    shared_opens(p)
     grown_behind(p, cluster)
     seek_from_empty(p, cluster)
     resized_behind(p, cluster)
-    return dict(two_writers(p, seed) for seed in range(6))
+    return written | dict(two_writers(p, seed) for seed in range(6))
 
 
 def case(driver, profile):

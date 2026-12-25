@@ -7768,6 +7768,7 @@ LocateObj:
 	move.l	LOB_NAME(a5),d0		;(BPTR)BSTR source
 	lea	LOB_CSTR(a5),a1
 	move.l	a1,LOB_NAME(a5)
+	moveq.l	#0,d3			;end of the first too long component
 	lsl.l	#2,d0
 	beq.s	lob_nend		;no String = empty String
 
@@ -7788,15 +7789,15 @@ lob_nchar:
 	beq.s	lob_ndir
 
 	subq.w	#1,d1			;limit each name component..
-	bmi	lob_nlong		;..to length
+	bmi.s	lob_nlong		;..to length
 
 	move.b	d0,(a1)+
 	bra.s	lob_nchar
 lob_nlong:
-	cmp.w	#-1,d1
-	bne	lob_nchar
-	bsr	ExCutEscape		;keep no part of an escape
-	bra	lob_nchar
+	tst.l	d3
+	bne.s	lob_nchar
+	move.l	a1,d3
+	bra.s	lob_nchar
 lob_ndir:
 	tst.w	d2			;any chars remaining after '/'?
 	beq.s	lob_nend		;no - trailing slash, skip it
@@ -7806,8 +7807,11 @@ lob_ndir:
 	bra.s	lob_npart
 lob_ndev:
 	move.l	LOB_NAME(a5),a1		;..eg. Workbench-Device " ^WB^:"
+	moveq.l	#0,d3
 	bra.s	lob_npart
 lob_nend:
+	tst.l	d3
+	bne	lob_toolong
 	clr.b	(a1)
 	move.l	LOB_DIRXL(a5),a0
 	bsr	ForceOpenXLock		;open base dir..
@@ -8169,6 +8173,19 @@ lob_found:
 
 	move.w	#202,ErrorNum(a4)	;"in use"
 	bra.s	lob_ready
+
+;	no entry has such a name, and none is made with its first characters.
+;	205 on a lookup lets dos.library try the next directory of an assign
+lob_toolong:
+	move.w	#205,ErrorNum(a4)
+	cmp.l	a1,d3
+	bne.s	lob_tlend		;a directory of the path
+	tst.l	LOB_MODE(a5)
+	bmi.s	lob_tlend
+	move.w	#210,ErrorNum(a4)	;create: invalid component name
+lob_tlend:
+	moveq.l	#0,d0
+	bra.w	lob_end
 
 lob_wrongtype:
 	move.w	#212,ErrorNum(a4)	;file instead of dir??
@@ -9567,64 +9584,6 @@ esp_shift:
 	bra	esp_loop
 esp_end:
 	move.l	(sp)+,d2
-	rts
-
-; a1 <-> end of a name cut to MAXNAMELEN, d0 <- first byte cut off;
-; a1 moves back to the % of an escape or %% the cut splits
-
-ExCutEscape:
-	movem.l	d0-d3/a0/a2-a3,-(sp)
-	move.b	EscChar(a4),d3
-	move.l	a1,a3			;end of the kept text
-	move.b	d0,(a3)			;the cut byte behind it
-	move.l	a1,a2
-	moveq.l	#5-1,d2
-ece_find:
-	cmp.b	-(a2),d3
-	dbeq	d2,ece_find
-	bne	ece_end			;no % close to the cut
-	lea	-MAXNAMELEN(a3),a0	;start of the name
-	move.l	a2,a1
-	moveq.l	#0,d1
-ece_run:
-	cmp.l	a0,a1
-	beq	ece_odd
-	cmp.b	-(a1),d3
-	bne	ece_odd
-	addq.w	#1,d1			;% before it in the run
-	bra	ece_run
-ece_odd:
-	btst	#0,d1
-	bne	ece_end			;it ends a %%
-	lea	1(a2),a1
-	cmp.l	a1,a3
-	bne	ece_class
-	cmp.b	d3,d0
-	beq	ece_cut			;the cut splits a %%
-ece_class:
-	bsr	ExDigit			;class digit
-	lsr.w	#2,d0
-	subq.w	#2,d0
-	cmp.w	#2,d0
-	bhi	ece_end			;no escape: the % stands for itself
-	addq.w	#3,d0			;digits of the escape
-	move.l	a3,d1
-	sub.l	a2,d1
-	subq.w	#1,d1			;digits kept
-	cmp.w	d0,d1
-	bcc	ece_end			;complete before the cut
-	subq.w	#1,d1			;digits to check up to the cut byte, minus 1
-	bmi	ece_cut			;the class digit was cut
-ece_digit:
-	bsr	ExDigit
-	tst.l	d0
-	bmi	ece_end			;not a digit: the % stands for itself
-	dbf	d1,ece_digit
-ece_cut:
-	move.l	a2,a3
-ece_end:
-	move.l	a3,a1
-	movem.l	(sp)+,d0-d3/a0/a2-a3
 	rts
 
 ; a0 <- disk name behind its first different byte, a1 <- wanted name
