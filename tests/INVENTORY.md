@@ -454,5 +454,6 @@ Run by `make test-integration` from `integration/scenarios.yaml`; [integration/R
 | `stress_fat12` | integration | 3.2.3-a1200, 3.1-a1200, 3.2.3-a600, 3.1-a600 | FileSystemStressTest on a PC 720K floppy, FAT12: two writers, large files, volume filled |
 | `stress_fat16` | integration | all | FileSystemStressTest on an MBR FAT16 partition: two writers, large files, volume filled |
 | `stress_fat32` | integration | all | FileSystemStressTest on an MBR FAT32 partition, 512-byte clusters: two writers, large files, volume filled |
+| `stress_exfat` | integration | all | FileSystemStressTest on an MBR exFAT partition: two writers, large files, volume filled |
 
 <!-- TESTS:END -->
