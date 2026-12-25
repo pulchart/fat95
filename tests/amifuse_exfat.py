@@ -7,6 +7,7 @@ Run: python3 tests/amifuse_exfat.py"""
 import argparse
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 from types import SimpleNamespace
@@ -1430,6 +1431,206 @@ def case_valid_clamp(driver):
             assert (entry.size, entry.valid) == (1000, 1000), entry
 
 
+def case_upcase_table(driver):
+    """Names compare through the volume's up-case table: units it keeps apart open their own files in either directory order, units it folds (also from U+0200 on) open, overwrite and never duplicate one entry."""
+    start = {
+        "\u0131.txt": b"dotless i",
+        "I.txt": b"capital I",
+        "Iz.txt": b"capital I first",
+        "\u0131z.txt": b"dotless i last",
+        "\u00b5.txt": b"micro",
+        "\u039c.txt": b"capital mu",
+        "\u017f.txt": b"long s",
+        "S.txt": b"capital S",
+        "\u01cd.txt": b"A caron",
+        "\u0181.txt": b"B hook",
+        "\u1f08.txt": b"alpha psili",
+        "\u0416.txt": b"zhe",
+        "\u03a3.txt": b"sigma",
+    }
+    want = dict(start)
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "upcase.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "UPCASE") as v:
+            for name, data in start.items():
+                v.add_file(name, data)
+        b = bridge(image, driver)
+        try:
+            for name, data in start.items():
+                assert b.read_file("/" + escaped(name), 100, 0) == data, name
+            for name, other in (
+                ("\u01cd.txt", "\u01ce.txt"),
+                ("\u0181.txt", "\u0253.txt"),
+                ("\u1f08.txt", "\u1f00.txt"),
+                ("\u0416.txt", "\u0436.TXT"),
+                ("\u03a3.txt", "\u03c3.txt"),
+                ("\u03a3.txt", "\u03c2.txt"),
+            ):
+                assert b.read_file("/" + escaped(other), 100, 0) == want[name], other
+            b.put("/I.txt", b"new capital I")
+            want["I.txt"] = b"new capital I"
+            b.put("/" + escaped("\u01ce.txt"), b"a caron")
+            want["\u01cd.txt"] = b"a caron"
+            b.put("/" + escaped("\u0253.TXT"), b"b hook")
+            want["\u0181.txt"] = b"b hook"
+            b.flush_volume()
+            assert sorted(e["name"] for e in b.list_dir_path("/")) == sorted(
+                escaped(n) for n in want
+            )
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def upcase_entry(v):
+    """Image offset of the up-case table directory entry."""
+    for cluster in v.chain(v.root):
+        data = v.read_cluster(cluster)
+        for at in range(0, len(data), 32):
+            if data[at] == 0x82:
+                return v.cluster_offset(cluster) + at
+    raise AssertionError("no up-case table entry")
+
+
+def table_checksum(data):
+    """TableChecksum of the up-case table bytes."""
+    total = 0
+    for byte in data:
+        total = ((total >> 1) | (total & 1) << 31) + byte & 0xFFFFFFFF
+    return total
+
+
+def table_words(v):
+    """The up-case table on the disk as words."""
+    data = v.read(v.cluster_offset(v.upcase_first), v.upcase_len)
+    return list(struct.unpack("<%dH" % (len(data) // 2), data))
+
+
+def encode(words):
+    """Little-endian bytes of table words."""
+    return b"".join(struct.pack("<H", w) for w in words)
+
+
+def set_upcase(v, words, length=None, checksum=None, odd=False):
+    """Write words as the up-case table and its entry; length (default the data) and checksum (default right) may be wrong on purpose."""
+    data = encode(words) + (b"\0" if odd else b"")
+    assert len(data) <= -(-v.upcase_len // v.cluster_size) * v.cluster_size, (
+        "table outgrows its clusters"
+    )
+    v.write(v.cluster_offset(v.upcase_first), data)
+    length = len(data) if length is None else length
+    entry = upcase_entry(v)
+    v.write(
+        entry + 4,
+        struct.pack("<I", table_checksum(data[:length]) if checksum is None else checksum),
+    )
+    v.write(entry + 24, struct.pack("<Q", length))
+
+
+def run_end(words):
+    """The table with its identity tail written as one FFFF run."""
+    tail = 0
+    while words[-1 - tail] == 0x10000 - 1 - tail:
+        tail += 1
+    return words[: len(words) - tail] + [0xFFFF, tail]
+
+
+def disk_state(b):
+    """id_DiskState from ACTION_DISK_INFO."""
+    info = b.vh.alloc.alloc_memory(36, label="InfoData")
+    try:
+        b.mem.w_block(info.addr, bytes(36))
+        b.launcher.send_disk_info(b.state, info.addr)
+        assert b._run_until_replies()[-1][2], "ACTION_DISK_INFO failed"
+        return b.mem.r32(info.addr + 8)
+    finally:
+        b.vh.alloc.free_memory(info)
+
+
+def case_upcase_checked(driver):
+    """Only a valid up-case table is used: an empty, odd, cut, overshooting or wrongly summed table, or other ASCII mappings, mount read only and a name in the other case opens the file without a second entry; tables ending in an FFFF run or in the literal FFFF of the last unit work read-write."""
+
+    def run(image, writable):
+        b = bridge(image, driver)
+        try:
+            assert b.read_file("/a.txt", 100, 0) == b"original"
+            for _ in range(50):
+                state = disk_state(b)
+                if state != 81:  # ID_VALIDATING: the bitmap scan runs
+                    break
+            assert state == (82 if writable else 80), state  # ID_VALIDATED, ID_WRITE_PROT
+            opened = b.open_file("/a.txt", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            if opened:
+                assert b.write_raw(opened[0], b"rewritten") == 9
+                done(b, *opened)
+            assert bool(opened) == writable, opened
+            b.flush_volume()
+            assert listing(b, "/") == {"A.TXT": (False, 9 if writable else 8)}, listing(b, "/")
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+    last_run = lambda w: max(i for i in range(len(w) - 1) if w[i] == 0xFFFF)
+    bad = {
+        "empty": lambda w: dict(words=w, length=0),
+        "odd": lambda w: dict(words=w, odd=True),
+        "ends in a run marker": lambda w: dict(words=w[: last_run(w) + 1]),
+        "ends before the last unit": lambda w: dict(words=w[:-1]),
+        "entry past the last unit": lambda w: dict(words=w + [0x41]),
+        "run past the last unit": lambda w: dict(words=run_end(w)[:-1] + [run_end(w)[-1] + 1]),
+        "wrong checksum": lambda w: dict(words=w, checksum=table_checksum(encode(w)) ^ 1),
+        "other ASCII mapping": lambda w: dict(words=w[:0x71] + [0x71] + w[0x72:]),
+    }
+    good = {
+        "literal FFFF at the end": lambda w: dict(words=w),
+        "FFFF run at the end": lambda w: dict(words=run_end(w)),
+    }
+    with tempfile.TemporaryDirectory() as d:
+        for name, how in list(bad.items()) + list(good.items()):
+            image = Path(d) / "checked.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "CHECKED") as v:
+                v.add_file("A.TXT", b"original")
+                words = table_words(v)
+                assert words[-1] == 0xFFFF and words[0x71] == 0x51, "mkfs.exfat table changed"
+                set_upcase(v, **how(words))
+            try:
+                run(image, name in good)
+            except AssertionError as e:
+                raise AssertionError(f"{name}: {e}") from None
+            if name in good:
+                ok, report = ex.fsck(image)
+                assert ok, (name, report)
+
+
+def case_upcase_missing(driver):
+    """Without an up-case table the volume mounts read only and names still match by the built-in rules."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "noup.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "NOUP") as v:
+            v.add_file("\u0416 file.txt", b"zhe")
+            for cluster in v.chain(v.root):
+                data = v.read_cluster(cluster)
+                for at in range(0, len(data), 32):
+                    if data[at] == 0x82:
+                        v.write(v.cluster_offset(cluster) + at, b"\x02")
+        b = bridge(image, driver)
+        try:
+            assert b.read_file("/" + escaped("\u0436 FILE.txt"), 100, 0) == b"zhe"
+            for _ in range(50):
+                state = disk_state(b)
+                if state != 81:  # ID_VALIDATING: the bitmap scan runs
+                    break
+            assert state == 80, state  # ID_WRITE_PROT
+            opened = b.open_file("/new.txt", os.O_WRONLY | os.O_CREAT | os.O_TRUNC)
+            if opened:
+                done(b, *opened)
+            assert opened is None
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -1468,6 +1669,9 @@ CASES = [
     case_valid_write_gap,
     case_valid_set_size,
     case_valid_clamp,
+    case_upcase_table,
+    case_upcase_checked,
+    case_upcase_missing,
 ]
 
 
