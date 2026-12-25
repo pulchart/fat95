@@ -1138,28 +1138,30 @@ def case_format_dostypes(driver):
                 assert ok, report
 
 
-def case_write_4k_sectors(driver):
-    """Create, write and delete on a volume with 4096-byte sectors."""
-    with tempfile.TemporaryDirectory() as d:
-        image = Path(d) / "w4k.img"
-        with ex.mkfs(image, 256 * 1024 * 1024, "W4K", cluster_kib=16, sector=4096) as v:
-            v.add_file("old.bin", payload(50000, 61), contiguous=False)
-        want = {"old.bin": payload(50000, 61)}
-        b = bridge(image, driver)
-        try:
-            b.put("/new.bin", payload(70000, 62))
-            want["new.bin"] = payload(70000, 62)
-            b.free_lock(okay(b.create_dir(0, "sub")))
-            want["sub"] = None
-            for i in range(40):
-                b.put(f"/sub/f{i}.txt", f"4k {i}".encode())
-                want[f"sub/f{i}.txt"] = f"4k {i}".encode()
-            okay(b.delete_object(0, "old.bin"))
-            del want["old.bin"]
-        finally:
-            b.shutdown_handler()
-            b.close()
-        check_tree(image, want)
+def case_write_sector_sizes(driver):
+    """Read, create, write and delete on volumes with 512, 1024, 2048 and 4096-byte sectors."""
+    for sector in (512, 1024, 2048, 4096):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "ws.img"
+            with ex.mkfs(image, 256 * 1024 * 1024, "WS", cluster_kib=16, sector=sector) as v:
+                v.add_file("old.bin", payload(50000, 61), contiguous=False)
+            want = {"old.bin": payload(50000, 61)}
+            b = bridge(image, driver)
+            try:
+                assert b.read_file("/old.bin", 50000, 0) == want["old.bin"], sector
+                b.put("/new.bin", payload(70000, 62))
+                want["new.bin"] = payload(70000, 62)
+                b.free_lock(okay(b.create_dir(0, "sub")))
+                want["sub"] = None
+                for i in range(40):
+                    b.put(f"/sub/f{i}.txt", f"{sector} {i}".encode())
+                    want[f"sub/f{i}.txt"] = f"{sector} {i}".encode()
+                okay(b.delete_object(0, "old.bin"))
+                del want["old.bin"]
+            finally:
+                b.shutdown_handler()
+                b.close()
+            check_tree(image, want)
 
 
 def case_disk_full(driver):
@@ -2132,7 +2134,7 @@ CASES = [
     case_unlabelled,
     case_format,
     case_format_dostypes,
-    case_write_4k_sectors,
+    case_write_sector_sizes,
     case_disk_full,
     case_attributes,
     case_ticks,
