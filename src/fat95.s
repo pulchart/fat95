@@ -1088,16 +1088,6 @@ s_domsg:
 	clr.l	DP_Res2(a2)		;default status
 	clr.w	ErrorNum(a4)
 	move.l	DP_Type(a2),d0		;command #
-
-	cmp.l	#8001,d0
-	blo.s	s_not64
-	cmp.l	#8004,d0
-	bls	Action64
-	cmp.l	#26408,d0
-	blo.s	s_not64
-	cmp.l	#26410,d0
-	bls	Action64E
-s_not64:
 	subq.l	#5,d0
 	bcs.s	s_unknown
 
@@ -1132,7 +1122,7 @@ s_not64:
 
 	moveq.l	#4203+1036+35-4200-1004-5,d1
 	cmp.l	d1,d0
-	bcc.s	s_unknown
+	bcc	s_try64
 s_jump:
 	lea	s_tab(pc),a0
 	add.l	d0,d0
@@ -1144,6 +1134,17 @@ s_true:
 	moveq.l	#TRUE,d0
 	bra.s	s_return
 
+; the 64-bit packets lie above the table
+s_try64:
+	move.l	DP_Type(a2),d0
+	cmp.l	#8001,d0
+	blo	s_unknown
+	cmp.l	#8004,d0
+	bls	Action64
+	cmp.l	#26408,d0
+	blo	s_unknown
+	cmp.l	#26410,d0
+	bls	Action64E
 s_unknown:
 	ifd	RECORDLOCKING
 	move.l	DP_Type(a2),d0
