@@ -196,6 +196,7 @@ Available options:
 | `m` | Mount used: claim a partition even when another handler already serves it (normally such a mount is refused, see below). Two handlers then cache the same volume: reading mostly works, any write corrupts it, so this is strictly at your own risk | OFF |
 | `+n<char>` | Escape character of long names, one of ^ % ! $, the at sign and the backquote, for example `+n%` | `^` |
 | `-n` | No escapes: characters outside the code page show as `_`, and names that differ only there look alike | escapes on |
+| `e` | exFAT volumes, experimental, see [exFAT](#exfat) | ON |
 
 A partition another handler already serves is refused on the auto-detect path: the mount fails and accesses report `object is in use` (error 202) instead of starting a second handler on the same volume, which corrupts it on write. The `m` option overrides the refusal for its own mountlist; the extra mount is then listed as its own `partition.resource` row next to the owner's.
 
@@ -408,13 +409,13 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 ## exFAT
 
-An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
+exFAT is experimental and on by default. Control `-e` turns it off; an exFAT volume then shows as not a DOS disk. exFAT mounts with the FAT DosType, or with `EXF\<n>` (hex 455846xx) in its place, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
 
 **Works**
 
 * Reading, writing, creating, deleting, renaming, directories, relabeling
 * Files above 4 GBytes (see below)
-* Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
+* Formatting: DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented. Clusters are 4 KBytes up to 256 MBytes, 32 KBytes up to 32 GBytes and 128 KBytes above.
 * Sectors of 512 to 4096 bytes, clusters up to 32 MBytes, volumes up to 2^32 blocks
 
 **Files above 4 GBytes**

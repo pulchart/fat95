@@ -481,6 +481,7 @@ DLT_VOLUME	= 2
 ;225	disk malformatted
 ;226	no disk
 ;232	no further directory entries
+;236	not implemented
 
 ;struct DateStamp
 DS_Days		=  0
@@ -3454,9 +3455,9 @@ OpenAll:
 	tst.b	PartitionSelector(a4)
 	seq	d0
 	and.w	#1,d0			;selector 0 (whole disk) = "use ETD"
-	or.w	#$0008,d0		;enable TD_UPDATE; the date options
-					;(d/D) default off, Control "+d+D"
-					;turns them on
+	or.w	#$4008,d0		;enable TD_UPDATE and exFAT; the date
+					;options (d/D) default off, Control
+					;"+d+D" turns them on
 	move.w	d0,CmdFlags(a4)
 	move.l	EnvecBuf+DE_Control(a4),d0
 	lsl.l	#2,d0
@@ -3636,7 +3637,7 @@ ic_loop:
 ;                  picks partition index <n>-1. Device name is free-form.
 ;
 ;   Device name:   DosType is the canonical DEVICE_DOSTYPE_MARKER
-;                  ($464154FF) and the partition is the trailing
+;                  ($464154FF) or EXF\$ff and the partition is the trailing
 ;                  decimal number of the device name, the partition
 ;                  index: CF0: -> index 0, CF4: -> first MBR logical.
 ;                  (internally name+1, since selector 0 is whole disk).
@@ -3650,8 +3651,7 @@ ic_loop:
 ; d0 -> 0 = ok (PartitionSelector set), nonzero = DOS error (fail mount)
 SetPartSelector:
 	movem.l	d2-d4,-(sp)
-	move.l	DosType(a4),d0
-	cmp.l	#DEVICE_DOSTYPE_MARKER,d0
+	cmp.b	#$ff,DosType+3(a4)	;FAT\$ff or EXF\$ff
 	bne.w	sps_byte
 
 	;device-name scheme: scan trailing decimal digits of the name
@@ -4526,9 +4526,16 @@ fd_t4:
 	cmp.w	#-2,FATType(a4)		;..and an exFAT volume stays one
 	bne	fmd_notex
 fmd_exfat:
+	btst	#6,CmdFlags(a4)		;word bit 14 = "e" option
+	bne	fmd_exon
+	move.w	#236,ErrorNum(a4)	;exFAT is off: not implemented
+	moveq.l	#FALSE,d0
+	bra	fmd_exoff
+fmd_exon:
 	pea	-12(a5)
 	bsr	FormatExFat
 	addq.l	#4,sp
+fmd_exoff:
 	move.l	d0,d2
 	moveq.l	#MSDE_Sizeof,d0
 	add.w	BlockSize(a4),d0
@@ -7678,12 +7685,16 @@ gdp_readboot:				;read the selected partition's boot block
 ;- - evaluate Boot block - - - - - - - - - - - - - - - - - -
 
 gdp_bootfound:
-	or.w	#8,d3			;"Boot block OK"
 	cmp.b	#'E',3(a0)
 	bne	gdp_notexfat
 	cmp.l	#"XFAT",4(a0)
-	beq	gdp_exfat
+	bne	gdp_notexfat
+	btst	#6,CmdFlags(a4)		;word bit 14 = "e" option
+	beq	gdp_ndos		;exFAT is off
+	or.w	#8,d3			;"Boot block OK"
+	bra	gdp_exfat
 gdp_notexfat:
+	or.w	#8,d3			;"Boot block OK"
 	lea	11(a0),a1
 
 	move.b	(a1)+,d2
@@ -17584,6 +17595,7 @@ so_tab:
 	dc.b	11,"l"
 	dc.b	12,"q"
 	dc.b	13,"m"
+	dc.b	14,"e"
 	dc.w	0
 so_escs:
 	dc.b	"%!$@^`",0		;legal in FAT and AmigaDOS names, no pattern

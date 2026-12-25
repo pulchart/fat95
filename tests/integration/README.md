@@ -111,6 +111,7 @@ WinUAE is started a second time when it exits or the guest has not begun its ste
 - An unpartitioned medium is as large as its mountlist says, so those mountlists cover the whole disk.
 - An MBR disk has 1 MiB free after its partition. The AmigaOS 3.1 scsi.device addresses the disk through its CHS geometry and cannot reach the last blocks, so a partition up to the end fails when it fills.
 - The RDB filesystem entry carries the stack size; without it the Kickstart starts the handler on its small default stack and writes hang.
+- The exFAT mountlists use the FAT DosType and the exFAT RDB uses DosType `EXF\xff`, so both ways of mounting exFAT run.
 - `noreq` turns requesters off for the shell, so a missing volume fails a step instead of blocking the run.
 - A scenario with `gui` steps runs Xvfb on display 99 at 1024x768. When the guest writes `OUT:gui`, the host moves the Amiga pointer with Amiga+cursor keys until it is there, clicks with xdotool and saves a screenshot after each step.
 - The RAM: of AmigaOS 3.1 and AROS ignores a cleared `w` bit, so `install95` meets its write-protected handler on the FAT volume.

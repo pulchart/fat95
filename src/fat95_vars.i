@@ -49,6 +49,7 @@ QueryResult		rs.b	16		;embedded struct NSDeviceQueryResult
 ;$1000	quiet: suppress error requesters ("q" option)
 ;$2000	mount used: claim a partition another handler already serves
 ;	("m" option; the user's own risk, writes corrupt the volume)
+;$4000	exFAT volumes on ("e" option, on by default)
 
 ;logical partition layout
 BlockSize		rs.w	1

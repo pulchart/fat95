@@ -200,10 +200,11 @@ def medium(d, sc, payload, cfg, osc):
     hdf = d / "disk.hdf"
     if mbrtype == "rdb":  # fat95 in the RDB; the OS mounts FA0 itself
         transfer = ["max_transfer=%d" % osc["max_transfer"]] if "max_transfer" in osc else []
+        dostype = "0x455846FF" if fs == "exfat" else "0x464154FF"  # EXF\xff selects as FAT\xff does
         sh("rdbtool", "-f", hdf, "create", "size=%d" % ((sectors + 256) * 512), "+", "init", "rdb_cyls=8", "+",
-           "fsadd", cfg["fat95"], "dostype=0x464154FF", "version=99.0",
+           "fsadd", cfg["fat95"], "dostype=" + dostype, "version=99.0",
            "stack_size=%d" % osc.get("stack", 8192), "+",
-           "add", "name=FA0", "size=100%", "dostype=0x464154FF", "bs=512", "automount=1", *transfer)  # fmt: skip
+           "add", "name=FA0", "size=100%", "dostype=" + dostype, "bs=512", "automount=1", *transfer)  # fmt: skip
         info = sh("rdbtool", hdf, "list", text=True).stdout
         part = next(line.split() for line in info.splitlines() if line.startswith("Partition: #0"))
         cyl_blks = int(info.split("cyl_blks=")[1].split()[0])

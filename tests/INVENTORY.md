@@ -310,6 +310,7 @@ Long names: characters outside the code page as escapes such as ^880 (written he
 | test | what it guards |
 |---|---|
 | `test_control_sets_the_escape_character` | n or +n takes the next character when it is one of % ! $ @ ^ `, keeps the old one otherwise; -n takes none and turns escapes off; other options around it still apply. |
+| `test_control_e_switches_exfat` | +e turns exFAT on, -e turns it off, and neither touches the escape character. |
 
 | test | what it guards |
 |---|---|
