@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
-"""What DOS packets answer for names longer than 104 characters, paths through a file, shared opens and record locks. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat checks the volume afterwards, on FAT12, FAT16 and FAT32.
+"""What DOS packets answer for names longer than 104 characters, paths through a file, shared opens and record locks. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat or fsck.exfat checks the volume afterwards, on FAT12, FAT16, FAT32 and exFAT.
 
-Status: handler-in-the-loop tier. Needs amifuse, dosfstools and the built handler (make fat95-020).
+Status: handler-in-the-loop tier. Needs amifuse, dosfstools, exfatprogs and the built handler (make fat95-020).
 Run: python3 tests/amifuse_dosrules.py"""
 
 import argparse
@@ -11,8 +11,10 @@ import random
 import tempfile
 from amifuse.fuse_fs import HandlerBridge
 from amifuse_bridge import RawFatBridge, dirty_memory
+from amifuse_exfat import bridge
 from amifuse_images import create_image, verify_image
 from amifuse_suite import payload
+import exfat_image as ex
 from toolchain import ROOT
 
 LOCATE, DELETE, RENAME, CREATE_DIR = 8, 16, 17, 22
@@ -359,6 +361,47 @@ def case(driver, profile):
         verify_image(image, written)
 
 
+def three_handles(p, name):
+    """Three handles at the end of a file on a cluster boundary, one appends, one reads, one writes over."""
+    first, second = payload(5000, 9), payload(300, 10)
+    with p.handles(name, OLD_FILE, OLD_FILE, OLD_FILE) as (one, two, three):
+        for fh in (one, two, three):
+            p.seek(fh, 0, END)
+        assert p.write(two, first) == len(first), name
+        assert p.b.read_handle(one, 6000) == first, name
+        assert p.write(three, second) == len(second), name
+        p.seek(one, -len(first) & 0xFFFFFFFF, 0)
+        assert p.b.read_handle(one, 6000) == second + first[len(second) :], name
+
+
+def case_exfat(driver):
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "disk.img"
+        with ex.mkfs(image, 9 * 1024**3, "RULES", cluster_kib=4) as v:
+            v.add_file("big", size=4 * 1024**3 + 65536)
+            v.add_file("chain", size=65536, contiguous=False)
+            cluster = v.cluster_size
+        b = bridge(image, driver)
+        replies = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: replies(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            p = Packets(b)
+            three_handles(p, "big")  # contiguous, past 4 GiB
+            three_handles(p, "chain")
+            written = run(b, cluster)
+            b.shutdown_handler()
+        finally:
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name, data in written.items():
+                assert v.read_file(tree[name]) == data, name
+
+
 def main():
     ap = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     ap.add_argument("--driver", type=Path, default=ROOT / "dist/l/68020/fat95")
@@ -372,6 +415,8 @@ def main():
         for profile in ("fat12_1440", "fat16_32m", "fat32_128m"):
             case(args.driver, profile)
             print(f"dos rules {profile}: ok")
+        case_exfat(args.driver)
+        print("dos rules exfat: ok")
 
 
 if __name__ == "__main__":
