@@ -411,7 +411,12 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 The fat95 handler now understands the exFAT filesystem. The support is experimental. Control `-e` turns the detection off, and an exFAT volume then shows as not a DOS disk.
 
-exFAT mounts with the FAT DosType, or with `EXF\<n>` (hex 455846xx) in its place, on a whole disk or on a partition (MBR type 07, GPT basic data). Partitions need `ptable.library` 2.3 or newer.
+exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection), and it also decides what Format writes.
+
+| DosType | Hex value | Mounts | Format writes |
+|---|---|---|---|
+| `FAT\<n>`, `FAT\$ff` | 464154xx | FAT and exFAT volumes | FAT, an exFAT volume stays exFAT |
+| `EXF\<n>`, `EXF\$ff` | 455846xx | FAT and exFAT volumes | exFAT |
 
 ### What works
 
@@ -423,7 +428,7 @@ exFAT mounts with the FAT DosType, or with `EXF\<n>` (hex 455846xx) in its place
 
 ### Formatting
 
-DosType `EXF\0` (hex 45584600) formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented.
+Every `EXF` DosType formats exFAT, and an exFAT volume is formatted as exFAT again. With exFAT off this fails with error 236, not implemented.
 
 | Volume size | Cluster size |
 |---|---|
