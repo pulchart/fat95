@@ -1,6 +1,6 @@
 # fat95 integration tests
 
-fat95 under AmigaOS 3.1, AmigaOS 3.2.3, AROS and ApolloOS in WinUAE (A1200, and AmigaOS as an A600 with the 68000 builds): PC floppies through mfm.device and disks with FAT partitions. No PCMCIA, no compactflash.device.
+fat95 under AmigaOS 3.1, AmigaOS 3.2.3, AROS and ApolloOS in WinUAE (A1200, and AmigaOS as an A600 with the 68000 builds): PC floppies through mfm.device and disks with FAT and exFAT partitions, including a file past 4 GiB. No PCMCIA, no compactflash.device.
 
 ## Running
 
@@ -71,10 +71,14 @@ Optional parameters: `work` (`build/integration`, for run.py alone), `winuae` (`
 |---|---|---|
 | `floppy_fat12` | AmigaOS | PC 720K floppy through mfm.device: payload reads back, `smoke` passes, a written file reads back and lands on the image |
 | `floppy_nodisk` | AmigaOS | PC 720K floppy: `nodisk` (`tools/nodisk.c`) takes the disk out through uaelib, then inhibits the volume, as sagasd.device does with a card; ACTION_DISK_INFO says no disk, not busy, and after the disk is back and the inhibit ends the volume is mounted again |
-| `disk_fat16` | all | MBR FAT16 partition: the same |
-| `disk_fat32` | all | MBR FAT32 partition: the same |
-| `sf_fat32` | all | FAT32 from block 0, no partition table: the same |
-| `rdb_fat32` | all | RDB that carries fat95 and a FAT32 partition, mounted by the OS at boot: the same |
+| `disk_fat16` | all | MBR FAT16 partition: as `floppy_fat12` |
+| `disk_fat32` | all | MBR FAT32 partition: as `floppy_fat12` |
+| `disk_exfat` | all | MBR exFAT partition: `smoke` passes, a written file reads back, fsck.exfat clean |
+| `sf_fat32` | all | FAT32 from block 0, no partition table: as `floppy_fat12` |
+| `sf_exfat` | all | exFAT from block 0: as `disk_exfat` |
+| `sf_exfat_big` | 3.2.3, AROS, ApolloOS | exFAT from block 0, 68040 with JIT: dd writes a file just past 4 GiB and `Copy` duplicates it; listed size (or the 32-bit clamp), sizes and file ends on the image, fsck.exfat clean |
+| `rdb_fat32` | all | RDB that carries fat95 and a FAT32 partition, mounted by the OS at boot: as `floppy_fat12` |
+| `rdb_exfat` | all | the same with exFAT: as `disk_exfat` |
 | `stress_fat12` | AmigaOS | PC 720K floppy: FileSystemStressTest as below |
 | `stress_fat16` | all | MBR FAT16 partition, 128 MiB, 68040 with JIT: two FileSystemStressTest writers with small files in one directory at once, then large files, then the volume filled; every file validated and removed, the directory empty, fsck clean, the handler's free clusters equal to the image's |
 | `stress_fat32` | all | the same on FAT32 with 512-byte clusters |
@@ -94,7 +98,7 @@ podman; the images bring the rest. `make test-integration` builds `smoke`, `nore
 2. Preparation: a copy of the system directory with fat95, dd, install95, lsfsres, ptable.library, `noreq`, `smoke` and `nodisk`, plus FileSystemStressTest as `C:fsst` for a `stress_` scenario.
 3. Per scenario: the medium image, a mountlist and the steps, in the host directory the guest sees as `OUT:`.
 4. Boot: the Startup-Sequence runs the steps; the guest writes its findings to `OUT:`.
-5. Checks: on `OUT:` and the medium image (mtools).
+5. Checks: on `OUT:` and the medium image: mtools for FAT, fsck.exfat and the exFAT image reader of the unit tests (`tests/exfat_image.py`) for exFAT.
 
 WinUAE is started a second time when it exits or the guest has not begun its steps within 60 seconds.
 
@@ -109,11 +113,13 @@ WinUAE is started a second time when it exits or the guest has not begun its ste
 - `noreq` turns requesters off for the shell, so a missing volume fails a step instead of blocking the run.
 - A scenario with `gui` steps runs Xvfb on display 99 at 1024x768. When the guest writes `OUT:gui`, the host moves the Amiga pointer with Amiga+cursor keys until it is there, clicks with xdotool and saves a screenshot after each step.
 - The RAM: of AmigaOS 3.1 and AROS ignores a cleared `w` bit, so `install95` meets its write-protected handler on the FAT volume.
+- dd runs with 512-byte blocks: another `BS` makes it ask on the console whether to continue, and the test has no console input.
 
 ## AROS
 
 - Info prints `read/write`; the check ignores case.
 - AROS `Copy` to and from the host directory (`OUT:`) fails with "object already exists" and "object is in use"; the profiles set `copy: dd`.
+- `List` shows the full size of a file past 4 GiB; AmigaOS 3.2.3 shows 4294967295.
 - ApolloOS finds IDE only on Apollo boards, so its image puts disks on the UAE controller and the profile mounts them through `uaehf.device`.
 
 ## Not covered
