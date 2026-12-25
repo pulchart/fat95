@@ -171,6 +171,9 @@ AMIFUSE_CYCLES ?= 100
 # rules below.  Tools are always built 68000 (single tier).
 VASMFLAGS = -Fhunkexe -nosym $(DEFINITIONS)
 
+# The 68000 tier outgrows 32 Kbyte, so a few bsr become jsr (warning 2047).
+VASMFLAGS += -nowarn=2047
+
 # The handler is also loaded from an RDB by the Kickstart, whose loader knows
 # HUNK_RELOC32 but not HUNK_RELOC32SHORT. -opt-allbra shortens sized branches too.
 HANDLERFLAGS = -kick1hunks -opt-allbra
@@ -560,6 +563,7 @@ test-amifuse: $(TARGET_020)
 	$(Q)python3 $(TESTDIR)/amifuse_suite.py --cycles $(AMIFUSE_CYCLES)
 	$(Q)python3 $(TESTDIR)/amifuse_media.py --suite
 	$(Q)python3 $(TESTDIR)/amifuse_format.py
+	$(Q)python3 $(TESTDIR)/amifuse_exfat.py
 	$(Q)python3 $(TESTDIR)/amifuse_fat_names.py
 	$(Q)python3 $(TESTDIR)/amifuse_full_dir.py
 	$(Q)python3 $(TESTDIR)/amifuse_short_write.py
