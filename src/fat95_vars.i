@@ -200,6 +200,7 @@ ExUpcaseClu		rs.l	1		;first cluster of the up-case table
 ExUpcaseLen		rs.l	1		;up-case table size in bytes
 ClusterBlocks		rs.l	1		;blocks per cluster, BlocksPerCluster is a byte
 FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
+ExUpper			rs.l	1		;512 words: up-case mapping of the first 512 units
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
 WantedStart		rs.l	1		;name component the units below belong to, or 0

@@ -1084,6 +1084,11 @@ s_domsg:
 	clr.w	ErrorNum(a4)
 	move.l	DP_Type(a2),d0		;command #
 
+	cmp.l	#8001,d0
+	blo.s	s_not64
+	cmp.l	#8004,d0
+	bls	Action64
+s_not64:
 	subq.l	#5,d0
 	bcs.s	s_unknown
 
@@ -2588,7 +2593,15 @@ od_eloop:
 
 	btst	#3,MSDE_Flags(a2)
 	beq.s	od_eloop
-	bra.s	od_found
+	move.l	#"    ",d0
+	cmp.l	(a2),d0
+	bne.s	od_found
+	cmp.l	4(a2),d0
+	bne.s	od_found
+	cmp.w	8(a2),d0
+	bne.s	od_found
+	cmp.b	10(a2),d0
+	bne.s	od_found		;a blank label names nothing
 
 od_standard:
 	tst.l	SerialNum(a4)
@@ -4003,6 +4016,8 @@ rd_error:
 	bra.s	rd_end
 
 rd_set:
+	cmp.w	#-2,FATType(a4)
+	beq	rd_xset
 	lea	RD_MSDEBUF(a5),a2	;optimize
 	pea	RD_TO(a5)
 	bsr	PackRootDir		;densify root dir
@@ -4037,6 +4052,71 @@ rd_set:
 	move.l	(a0)+,(a1)+
 	move.l	(a0)+,(a1)+		;MSDE_Name...MSDE_Flags
 	bra.w	rd_ok
+
+;- - exFAT: the label is a volume label entry (type $83) in any free slot - -
+
+rd_xset:
+	pea	1.w
+	move.l	RootXLock(a4),-(sp)
+	bsr	ExFindSlots
+	addq.l	#8,sp
+	move.l	d0,d2
+	beq	rd_error
+	move.l	d1,d3			;position of the entry
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	rd_error
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2
+	move.l	a2,a1
+	moveq.l	#MSDE_Sizeof/4-1,d0
+	moveq.l	#0,d1
+rdx_clear:
+	move.l	d1,(a1)+
+	dbf	d0,rdx_clear
+	move.b	#$83,(a2)
+	moveq.l	#11,d0			;label length without trailing blanks
+	lea	RD_NAME(a5),a0
+rdx_trim:
+	tst.w	d0
+	beq	rdx_len
+	cmp.b	#' ',-1(a0,d0.w)
+	bne	rdx_len
+	subq.w	#1,d0
+	bra	rdx_trim
+rdx_len:
+	move.b	d0,1(a2)
+	lea	2(a2),a1
+	move.l	CodePage(a4),a6
+	subq.w	#1,d0
+	bmi	rdx_set
+rdx_char:
+	moveq.l	#0,d1
+	move.b	(a0)+,d1
+	cmp.w	#0,a6
+	beq	rdx_unit
+	add.w	d1,d1
+	move.b	(a6,d1.w),-(sp)		;high byte
+	move.b	1(a6,d1.w),d1		;low byte
+	move.b	d1,(a1)+
+	move.b	(sp)+,(a1)+
+	dbf	d0,rdx_char
+	bra	rdx_set
+rdx_unit:
+	move.b	d1,(a1)+
+	clr.b	(a1)+
+	dbf	d0,rdx_char
+rdx_set:
+	move.l	RootXLock(a4),a2
+	move.l	d2,XL_Key(a2)
+	move.w	d3,XL_Offset(a2)	;new label position
+	lea	RD_NAME(a5),a0
+	lea	XL_MSDE(a2),a1
+	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+
+	move.l	(a0)+,(a1)+		;MSDE_Name...MSDE_Flags
+	bra	rd_ok
 
 ;--- densify root dir --------------------------------------
 ; <- struct DiskKey *first free position;
@@ -4143,6 +4223,12 @@ WriteLE_W	macro			;LE word at (\1)(\2) = \3.w, \3 destroyed
 		move.b	\3,\1(\2)
 		lsr.w	#8,\3
 		move.b	\3,\1+1(\2)
+		endm
+
+WriteLE_L	macro			;LE long at (\1)(\2) = \3, \3 destroyed
+		WriteLE_W \1,\2,\3
+		swap	\3
+		WriteLE_W \1+2,\2,\3
 		endm
 
 ;--- copy a little-endian longword from (a1)+ to a host-endian
@@ -4269,6 +4355,10 @@ nbl_stop:
 ;--- set boot block serial ---------------------------------
 
 TouchBootBlock:
+	cmp.w	#-2,FATType(a4)
+	bne	tbb_fat
+	rts				;no serial or name to patch in an exFAT boot sector
+tbb_fat:
 	link.w	a5,#-DS_Sizeof
 	move.l	a2,-(sp)
 	moveq.l	#0,d0
@@ -5092,8 +5182,6 @@ InitDirtyState:
 	ZCLRW	DirtyIO(a4),d0
 	tst.w	FATType(a4)
 	beq.s	ids_ok
-	cmp.w	#-2,FATType(a4)
-	beq	ids_ok			;exFAT: no FAT marker
 	moveq.l	#-1,d0			;probe only
 	bsr	DirtySectors
 	tst.l	d0
@@ -5225,6 +5313,11 @@ DirtySectors:
 	tst.w	FATType(a4)
 	bpl.s	dsct_loop
 	exg	d5,d6			;FAT32: byte 7, bit 3
+	cmp.w	#-2,FATType(a4)
+	bne	dsct_loop
+	move.l	FirstBlock(a4),d2	;exFAT: VolumeDirty, bit 1 of byte 106
+	moveq.l	#106,d5			;of the boot sector
+	moveq.l	#1,d6
 dsct_loop:
 	move.l	d2,d0
 	moveq.l	#1,d1
@@ -5236,6 +5329,13 @@ dsct_loop:
 	add.l	d5,a0
 	tst.l	d4
 	bpl.s	dsct_change
+	cmp.w	#-2,FATType(a4)
+	bne	dsct_fatbit
+	btst	d6,(a0)
+	beq	dsct_next		;exFAT: bit clear = clean
+	moveq.l	#0,d7
+	bra	dsct_next
+dsct_fatbit:
 	btst	d6,(a0)
 	bne.s	dsct_next
 	moveq.l	#0,d7
@@ -5284,6 +5384,17 @@ dsct_end:
 
 ; a0 -> flag byte, d6 -> bit, d4 -> desired clean state.
 SetCleanByte:
+	cmp.w	#-2,FATType(a4)
+	bne	scb_fat
+	tst.l	d4
+	beq	scb_xdirty
+	bclr	d6,(a0)			;exFAT: clean = VolumeDirty cleared
+	rts
+scb_xdirty:
+	bset	d6,(a0)
+	st	112-106(a0)		;PercentInUse: not kept up to date
+	rts
+scb_fat:
 	tst.l	d4
 	beq.s	scb_dirty
 	bset	d6,(a0)
@@ -5303,6 +5414,8 @@ SyncCleanCache:
 	add.l	d5,a0
 	bsr	SetCleanByte
 scc_fat:
+	cmp.w	#-2,FATType(a4)
+	beq	scc_end			;the marker is not in the FAT
 	move.l	FATBuffer(a4),d0
 	beq.s	scc_end
 	tst.w	FATType(a4)
@@ -8142,6 +8255,8 @@ lob_readentry:
 	cmp.b	#MSDEB_DELETED,d0
 	beq.w	lob_nomatch
 
+	cmp.w	#-2,FATType(a4)
+	beq	lob_check		;exFAT dirs are not densified
 	tst.l	d4			;in write mode do densify..
 	bmi.s	lob_check
 
@@ -8280,6 +8395,8 @@ lob_done:
 	bne.w	lob_readonly		;Disk read only
 
 	clr.w	ErrorNum(a4)		;OK for create
+	cmp.w	#-2,FATType(a4)
+	beq	lob_exfat
 	btst	#28,d4
 	bne.s	lob_copy		;if in use..
 
@@ -8322,6 +8439,7 @@ lob_copy:
 	move.l	LOB_TO(a5),XMSDE_Key(a2) ;a free slot, not the last entry read
 	move.w	LOB_TO+4(a5),XMSDE_Offset(a2)
 
+lob_xlock:
 	moveq.l	#$ffffff80,d0
 	or.l	d4,d0			;no special modes
 	move.l	d0,-(sp)
@@ -8340,6 +8458,8 @@ lob_copy:
 	move.l	LOB_DIRXL(a5),-(sp)
 	bsr	TouchXLock		;touch dir
 	addq.w	#8,sp
+	cmp.w	#-2,FATType(a4)
+	beq	lob_ready		;exFAT dirs keep their free entries
 
 ;- - optimize: mark rest of dir as unused  - - - - - - - - -
 
@@ -8451,6 +8571,51 @@ lob_wrongtype:
 lob_readonly:
 	move.w	#214,ErrorNum(a4)
 	bra.s	lob_ready
+
+;- - create an exFAT object: describe it, find room, lock it - -
+
+lob_exfat:
+	move.l	#"    ",d0
+	move.l	d0,MSDE_Name(a2)	;blank short name
+	move.l	d0,MSDE_Name+4(a2)
+	move.w	d0,MSDE_Name+8(a2)
+	move.b	d0,MSDE_Name+10(a2)
+	move.b	#$20,MSDE_Flags(a2)
+	lea	MSDE_unused1(a2),a0
+	moveq.l	#(MSDE_Sizeof-MSDE_unused1)/4-1,d1
+	moveq.l	#0,d0
+lex_clear:
+	move.l	d0,(a0)+
+	dbf	d1,lex_clear
+	clr.l	XMSDE_SizeHi(a2)
+	clr.l	XMSDE_ExtKey(a2)
+	clr.w	XMSDE_ExtOffset(a2)
+	move.l	LOB_NAME(a5),a0
+	lea	XMSDE_FullName(a2),a1
+	moveq.l	#0,d0
+lex_name:
+	move.b	(a0)+,(a1)+
+	beq	lex_named
+	addq.w	#1,d0
+	bra	lex_name
+lex_named:
+	move.b	d0,XMSDE_FNLength(a2)	;BStr length
+	moveq.l	#14,d1
+	add.w	d0,d1
+	divu.w	#15,d1
+	and.l	#$ffff,d1
+	addq.l	#2,d1			;primary + stream + name entries
+	move.l	d1,-(sp)
+	move.l	LOB_DIRXL(a5),-(sp)
+	bsr	ExFindSlots
+	addq.l	#8,sp
+	tst.l	d0
+	beq	lob_ready		;no room (ErrorNum set)
+	move.l	d0,XMSDE_Key(a2)
+	move.w	d1,XMSDE_Offset(a2)
+	move.l	d0,XMSDE_ExtKey(a2)
+	move.w	d1,XMSDE_ExtOffset(a2)
+	bra	lob_xlock
 
 ;--- open XLock --------------------------------------------
 ; a0 <- struct XLock *xl or 0 for "root dir";
@@ -8815,6 +8980,8 @@ MSDate2Str:
 ; a0 <- &XMSDE
 
 WriteMSDE:
+	cmp.w	#-2,FATType(a4)
+	beq	ExWriteStd
 	move.l	a2,-(sp)
 	move.l	a0,a2			;&XMSDE
 	move.l	XMSDE_Key(a2),d0
@@ -8833,6 +9000,611 @@ wms_end:
 	move.l	(sp)+,a2
 	rts
 
+;--- exFAT: update the primary and stream entries of an object ---
+; Rewrites attributes, times, first cluster and size in place and fixes
+; the set checksum; the name entries stay as they are.
+; a0 <- &ExtMSDirEntry
+
+ExWriteStd:
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	a0,a3
+	move.l	XMSDE_Key(a3),d2
+	beq	ews_end
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a3),d3
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_end
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2			;&primary entry
+	cmp.b	#$85,(a2)
+	bne	ews_end			;not a file or dir entry
+	moveq.l	#0,d4
+	move.b	1(a2),d4		;secondary count
+	moveq.l	#$37,d0
+	and.b	MSDE_Flags(a3),d0
+	move.b	d0,4(a2)		;attributes
+	move.w	MSDE_CTime(a3),d0
+	WriteLE_W 8,a2,d0
+	move.w	MSDE_CDate(a3),d0
+	WriteLE_W 10,a2,d0
+	move.w	MSDE_Time(a3),d0
+	WriteLE_W 12,a2,d0
+	move.w	MSDE_Date(a3),d0
+	WriteLE_W 14,a2,d0
+	move.w	MSDE_Time(a3),d0
+	WriteLE_W 16,a2,d0
+	move.w	MSDE_ADate(a3),d0
+	WriteLE_W 18,a2,d0
+	move.b	MSDE_CMilSecs(a3),20(a2)
+	clr.b	21(a2)
+	clr.b	22(a2)			;UTC offsets: not valid, local time
+	clr.b	23(a2)
+	clr.b	24(a2)
+
+	bsr	NextMSDE		;stream extension
+	move.l	d2,d0
+	beq	ews_end
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_end
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2
+	cmp.b	#$c0,(a2)
+	bne	ews_end
+	moveq.l	#1,d0			;allocation possible
+	tst.b	MSDE_unused1(a3)
+	beq	ews_s1
+	moveq.l	#3,d0			;..without FAT chain
+ews_s1:
+	move.b	d0,1(a2)
+	move.l	MSDE_FSize(a3),d0
+	WriteLE_L 8,a2,d0		;ValidDataLength
+	move.l	XMSDE_SizeHi(a3),d0
+	WriteLE_L 12,a2,d0
+	move.l	MSDE_FSize(a3),d0
+	WriteLE_L 24,a2,d0		;DataLength
+	move.l	XMSDE_SizeHi(a3),d0
+	WriteLE_L 28,a2,d0
+	moveq.l	#0,d0
+	move.w	MSDE_1H(a3),d0
+	swap	d0
+	move.w	MSDE_1L(a3),d0
+	WriteLE_L 20,a2,d0		;FirstCluster
+
+;- - set checksum - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	XMSDE_Key(a3),d2
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a3),d3
+	moveq.l	#0,d5			;checksum
+	move.w	d4,d6
+	addq.w	#1,d6			;entries in the set
+	moveq.l	#0,d7			;0 = first entry
+ews_sum:
+	move.l	d2,d0
+	beq	ews_end
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_end
+	move.l	d0,a2
+	add.w	d3,a2
+	moveq.l	#0,d0
+	moveq.l	#32-1,d1
+	tst.w	d7
+	bne	ews_byte
+	move.b	(a2)+,d0		;first entry: bytes 0, 1,..
+	ror.w	#1,d5
+	add.w	d0,d5
+	move.b	(a2)+,d0
+	ror.w	#1,d5
+	add.w	d0,d5
+	addq.l	#2,a2			;..not the checksum field..
+	moveq.l	#28-1,d1		;..and bytes 4 to 31
+ews_byte:
+	move.b	(a2)+,d0
+	ror.w	#1,d5
+	add.w	d0,d5
+	dbf	d1,ews_byte
+	moveq.l	#1,d7
+	bsr	NextMSDE
+	subq.w	#1,d6
+	bne	ews_sum
+
+	move.l	XMSDE_Key(a3),d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_end
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	XMSDE_Offset(a3),a2
+	move.w	d5,d0
+	WriteLE_W 2,a2,d0
+ews_end:
+	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+
+;--- up-case mapping ---------------------------------------
+; Names compare and hash through the volume's up-case table. Only the
+; first 512 code units are mapped, everything above stays as it is.
+
+ExFreeUpper:
+	movem.l	d0-d1/a0-a1/a6,-(sp)
+	move.l	ExUpper(a4),d0
+	beq	efu_end
+	move.l	d0,a1
+	move.l	#512*2,d0
+	CALLEXEC FreeMem
+	clr.l	ExUpper(a4)
+efu_end:
+	movem.l	(sp)+,d0-d1/a0-a1/a6
+	rts
+
+ExLoadUpper:
+	movem.l	d2-d7/a2-a3,-(sp)
+	bsr	ExFreeUpper
+	move.l	#512*2,d0
+	moveq.l	#MEMF_PUBLIC,d1
+	CALLEXEC AllocMem
+	move.l	d0,ExUpper(a4)
+	beq	elu_end
+	move.l	d0,a3
+	moveq.l	#0,d0
+	move.w	#512-1,d1
+elu_ident:
+	move.w	d0,(a3)+		;identity map first
+	addq.w	#1,d0
+	dbf	d1,elu_ident
+	move.l	ExUpper(a4),a3
+	tst.l	ExUpcaseClu(a4)
+	beq	elu_ascii
+	move.l	ExUpcaseLen(a4),d4	;bytes to go
+	move.l	ExUpcaseClu(a4),d0
+	bsr	Cluster2Block
+	move.l	d0,d5			;block
+	moveq.l	#0,d6			;unit index
+	moveq.l	#0,d7			;1 = next word is a skip count
+elu_block:
+	tst.l	d4
+	ble	elu_end
+	move.l	d5,d0
+	bsr	ReadSingle
+	tst.l	d0
+	beq	elu_ascii		;unreadable: ASCII only
+	move.l	d0,a2
+	moveq.l	#0,d3
+	move.w	BlockSize(a4),d3
+	cmp.l	d4,d3
+	bls	elu_len
+	move.l	d4,d3
+elu_len:
+	sub.l	d3,d4
+	addq.l	#1,d5
+	lsr.l	#1,d3			;words in this block
+	subq.l	#1,d3
+	bmi	elu_block
+elu_word:
+	ReadLE_W 0,a2,d0
+	addq.l	#2,a2
+	tst.w	d7
+	beq	elu_plain
+	moveq.l	#0,d7
+	add.l	d0,d6			;skip: identity
+	bra	elu_next
+elu_plain:
+	cmp.w	#$ffff,d0
+	bne	elu_set
+	moveq.l	#1,d7
+	bra	elu_next
+elu_set:
+	cmp.l	#512,d6
+	bcc	elu_next
+	move.l	d6,d1
+	add.l	d1,d1
+	move.w	d0,(a3,d1.l)
+	addq.l	#1,d6
+elu_next:
+	cmp.l	#512,d6
+	bcc	elu_end			;the rest stays identity
+	dbf	d3,elu_word
+	bra	elu_block
+elu_ascii:
+	move.l	ExUpper(a4),a3
+	moveq.l	#'a',d0
+elu_aloop:
+	move.l	d0,d1
+	add.l	d1,d1
+	move.w	d0,d2
+	sub.w	#$20,d2
+	move.w	d2,(a3,d1.l)
+	addq.w	#1,d0
+	cmp.w	#'z'+1,d0
+	bcs	elu_aloop
+elu_end:
+	movem.l	(sp)+,d2-d7/a2-a3
+	rts
+
+; d0 <- UTF-16 code unit (word); d0 -> its upper case form
+
+ExUpperUnit:
+	move.l	a0,-(sp)
+	and.l	#$ffff,d0
+	cmp.l	#512,d0
+	bcc	euu_end
+	move.l	ExUpper(a4),a0
+	move.l	a0,d1
+	beq	euu_end
+	add.l	d0,d0
+	move.w	(a0,d0.l),d0
+euu_end:
+	move.l	(sp)+,a0
+	rts
+
+;--- find free directory entries ---------------------------
+; <- struct XLock *dir, ULONG # entries needed;
+; -> d0 = Block # (0: none), d1 = Offset of the first free entry.
+; The dir grows when it has no room.
+
+ExFindSlots:
+	movem.l	d2-d7/a2,-(sp)
+	move.l	32(sp),a0		;&XLock of the dir
+	move.l	36(sp),d7		;entries needed
+	move.l	RootCluster(a4),d0
+	tst.l	XL_Parent(a0)
+	beq	efs_1
+	moveq.l	#0,d0
+	move.w	XL_MSDE+MSDE_1H(a0),d0
+	swap	d0
+	move.w	XL_MSDE+MSDE_1L(a0),d0
+efs_1:
+	bsr	Cluster2Block
+	move.l	d0,d2
+	moveq.l	#0,d3
+	moveq.l	#0,d4
+	moveq.l	#0,d5
+	moveq.l	#0,d6			;length of the run so far
+efs_loop:
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	efs_fail
+	move.l	d0,a2
+	add.w	d3,a2
+	tst.b	(a2)
+	bmi	efs_used
+	tst.w	d6
+	bne	efs_run
+	move.l	d2,d4			;a new run starts here
+	move.w	d3,d5
+efs_run:
+	addq.w	#1,d6
+	cmp.w	d7,d6
+	beq	efs_found
+	bra	efs_next
+efs_used:
+	moveq.l	#0,d6
+efs_next:
+	bsr	NextMSDE
+	tst.l	d2
+	bne	efs_loop
+	move.l	32(sp),-(sp)
+	bsr	ExtendDirEx		;no room left: enlarge the dir
+	addq.l	#4,sp
+	move.l	d0,d2
+	beq	efs_fail
+	moveq.l	#0,d3
+	bra	efs_loop
+efs_found:
+	move.l	d4,d0
+	moveq.l	#0,d1
+	move.w	d5,d1
+	bra	efs_end
+efs_fail:
+	moveq.l	#0,d0
+	moveq.l	#0,d1
+efs_end:
+	movem.l	(sp)+,d2-d7/a2
+	rts
+
+;--- enlarge an exFAT dir ----------------------------------
+; <- struct XLock *dir;
+; -> ULONG new Block # or 0. The new cluster is zero filled, a dir's
+; own size and first cluster are written to its entry.
+
+ExtendDirEx:
+	link.w	a5,#-4
+	movem.l	d2-d3/a2-a3,-(sp)
+	move.l	8(a5),a3
+	move.l	RootCluster(a4),d0
+	tst.l	XL_Parent(a3)
+	beq	xdx_1
+	moveq.l	#0,d0
+	move.w	XL_MSDE+MSDE_1H(a3),d0
+	swap	d0
+	move.w	XL_MSDE+MSDE_1L(a3),d0
+xdx_1:
+	move.l	d0,d2			;start cluster, 0 for a new dir
+	bsr	ExtendChain
+	tst.l	d0
+	bmi	xdx_fail
+	tst.l	d2
+	bne	xdx_have
+	move.w	d0,XL_MSDE+MSDE_1L(a3)	;first cluster of a new dir
+	swap	d0
+	move.w	d0,XL_MSDE+MSDE_1H(a3)
+	swap	d0
+xdx_have:
+	bsr	Cluster2Block
+	move.l	d0,-4(a5)
+	move.l	d0,d2
+	moveq.l	#0,d3
+	move.l	ClusterBlocks(a4),d3
+xdx_loop:
+	move.l	d2,d0
+	moveq.l	#RB_DIRNEW,d1
+	bsr	ReadBlocks
+	tst.l	d0
+	beq	xdx_nomem
+	move.l	d0,a2
+	bsr	BlockChanged
+	move.l	a2,a0
+	move.w	BlockSize(a4),d1
+	moveq.l	#0,d0
+xdx_clear:
+	move.l	d0,(a0)+
+	subq.w	#4,d1
+	bgt	xdx_clear
+	addq.l	#1,d2
+	subq.l	#1,d3
+	bgt	xdx_loop
+	tst.l	XL_Parent(a3)
+	beq	xdx_done		;the root has no entry of its own
+	move.l	ClusterSize(a4),d0
+	add.l	d0,XL_MSDE+MSDE_FSize(a3)
+	bcc	xdx_write
+	addq.l	#1,XL_MSDE+XMSDE_SizeHi(a3)
+xdx_write:
+	lea	XL_MSDE(a3),a0
+	bsr	ExWriteStd
+xdx_done:
+	move.l	-4(a5),d0
+xdx_end:
+	movem.l	(sp)+,d2-d3/a2-a3
+	unlk	a5
+	rts
+xdx_nomem:
+	move.w	#103,ErrorNum(a4)
+xdx_fail:
+	moveq.l	#0,d0
+	bra	xdx_end
+
+;--- write (extended) dir entry, exFAT ---------------------
+; A deleted entry (first byte MSDEB_DELETED) frees its whole set, any
+; other writes a new set at XMSDE_ExtKey/ExtOffset: primary, stream and
+; name entries with name hash and checksum.
+; <- struct ExtMSDirEntry *entry, struct DiskKey *next entry or 0;
+
+EXW_SET		= -19*32
+
+WriteXMSDEx:
+	link.w	a5,#EXW_SET
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	8(a5),a3
+	cmp.b	#MSDEB_DELETED,(a3)
+	beq	exw_delete
+
+;- - build the set in a buffer  - - - - - - - - - - - - - - -
+
+	lea	EXW_SET(a5),a2
+	move.w	#19*32/4-1,d0
+	moveq.l	#0,d1
+exw_clear:
+	move.l	d1,(a2)+
+	dbf	d0,exw_clear
+	lea	EXW_SET(a5),a2
+	moveq.l	#0,d4
+	move.b	XMSDE_FNLength(a3),d4	;name length
+	beq	exw_fail
+	moveq.l	#14,d5
+	add.w	d4,d5
+	divu.w	#15,d5
+	and.l	#$ffff,d5		;# name entries
+	move.b	#$85,(a2)
+	move.l	d5,d0
+	addq.b	#1,d0
+	move.b	d0,1(a2)		;secondary count
+	moveq.l	#$37,d0
+	and.b	MSDE_Flags(a3),d0
+	move.b	d0,4(a2)
+	move.w	MSDE_CTime(a3),d0
+	WriteLE_W 8,a2,d0
+	move.w	MSDE_CDate(a3),d0
+	WriteLE_W 10,a2,d0
+	move.w	MSDE_Time(a3),d0
+	WriteLE_W 12,a2,d0
+	move.w	MSDE_Date(a3),d0
+	WriteLE_W 14,a2,d0
+	move.w	MSDE_Time(a3),d0
+	WriteLE_W 16,a2,d0
+	move.w	MSDE_ADate(a3),d0
+	WriteLE_W 18,a2,d0
+	move.b	MSDE_CMilSecs(a3),20(a2)
+
+	lea	32(a2),a0		;stream extension
+	move.b	#$c0,(a0)
+	moveq.l	#1,d0
+	tst.b	MSDE_unused1(a3)
+	beq	exw_s1
+	moveq.l	#3,d0
+exw_s1:
+	move.b	d0,1(a0)
+	move.b	d4,3(a0)		;name length
+	move.l	MSDE_FSize(a3),d0
+	WriteLE_L 8,a0,d0
+	move.l	XMSDE_SizeHi(a3),d0
+	WriteLE_L 12,a0,d0
+	move.l	MSDE_FSize(a3),d0
+	WriteLE_L 24,a0,d0
+	move.l	XMSDE_SizeHi(a3),d0
+	WriteLE_L 28,a0,d0
+	moveq.l	#0,d0
+	move.w	MSDE_1H(a3),d0
+	swap	d0
+	move.w	MSDE_1L(a3),d0
+	WriteLE_L 20,a0,d0
+
+;	name entries and name hash
+	lea	XMSDE_FullName(a3),a1
+	lea	64(a2),a0
+	move.l	CodePage(a4),a6
+	moveq.l	#0,d6			;hash
+	move.w	d4,d3			;characters to go
+exw_nentry:
+	move.b	#$c1,(a0)+
+	addq.l	#1,a0
+	moveq.l	#15-1,d7
+exw_nunit:
+	moveq.l	#0,d0
+	moveq.l	#0,d1
+	move.b	(a1)+,d1
+	cmp.w	#0,a6
+	beq	exw_unit
+	add.w	d1,d1
+	move.b	(a6,d1.w),d0		;Unicode char of the codepage
+	move.b	1(a6,d1.w),d1
+	lsl.w	#8,d0
+	or.w	d1,d0
+	bra	exw_put
+exw_unit:
+	move.w	d1,d0
+exw_put:
+	move.w	d0,d2
+	WriteLE_W 0,a0,d2
+	addq.l	#2,a0
+	bsr	ExUpperUnit
+	move.w	d0,d2
+	and.w	#$ff,d0
+	ror.w	#1,d6			;hash the low byte..
+	add.w	d0,d6
+	lsr.w	#8,d2
+	ror.w	#1,d6			;..then the high byte
+	add.w	d2,d6
+	subq.w	#1,d3
+	beq	exw_nend
+	dbf	d7,exw_nunit
+	bra	exw_nentry
+exw_nend:
+	lea	EXW_SET+32(a5),a0
+	move.w	d6,d0
+	WriteLE_W 4,a0,d0		;NameHash
+
+;	set checksum
+	lea	EXW_SET(a5),a2
+	move.l	d5,d3
+	addq.w	#2,d3			;# entries
+	lsl.w	#5,d3
+	moveq.l	#0,d6
+	moveq.l	#0,d0
+	move.b	(a2)+,d0
+	ror.w	#1,d6
+	add.w	d0,d6
+	move.b	(a2)+,d0
+	ror.w	#1,d6
+	add.w	d0,d6
+	addq.l	#2,a2
+	sub.w	#5,d3
+exw_sum:
+	move.b	(a2)+,d0
+	ror.w	#1,d6
+	add.w	d0,d6
+	dbf	d3,exw_sum
+	lea	EXW_SET(a5),a2
+	move.w	d6,d0
+	WriteLE_W 2,a2,d0
+
+;- - write it - - - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	XMSDE_ExtKey(a3),d2
+	moveq.l	#0,d3
+	move.w	XMSDE_ExtOffset(a3),d3
+	move.l	d2,XMSDE_Key(a3)
+	move.w	d3,XMSDE_Offset(a3)
+	move.l	d5,d7
+	addq.w	#2,d7			;entries to write
+	moveq.l	#0,d6			;offset in the buffer
+exw_wloop:
+	move.l	d2,d0
+	beq	exw_fail
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	exw_fail
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2
+	lea	EXW_SET(a5),a1
+	add.w	d6,a1
+	moveq.l	#8-1,d0
+exw_wcopy:
+	move.l	(a1)+,(a2)+
+	dbf	d0,exw_wcopy
+	add.w	#32,d6
+	bsr	NextMSDE
+	subq.w	#1,d7
+	bne	exw_wloop
+	bra	exw_end
+
+;- - delete the set - - - - - - - - - - - - - - - - - - - -
+
+exw_delete:
+	move.l	XMSDE_Key(a3),d2
+	beq	exw_fail
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a3),d3
+	moveq.l	#-1,d7			;entries still unknown
+exw_dloop:
+	move.l	d2,d0
+	beq	exw_fail
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	exw_fail
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2
+	tst.l	d7
+	bpl	exw_dnext
+	cmp.b	#$83,(a2)
+	bne	exw_dset
+	moveq.l	#1,d7			;a volume label is a single entry
+	bra	exw_dnext
+exw_dset:
+	cmp.b	#$85,(a2)
+	bne	exw_fail		;not a set that is in use
+	moveq.l	#0,d7
+	move.b	1(a2),d7		;secondary count: entries - 1
+	addq.w	#1,d7
+exw_dnext:
+	bclr	#7,(a2)			;no longer in use
+	bsr	NextMSDE
+	subq.w	#1,d7
+	bne	exw_dloop
+exw_end:
+	move.l	12(a5),d0
+	beq	exw_exit		;nobody wanted to know
+	move.l	d0,a0
+	move.l	d2,(a0)+
+	move.w	d3,(a0)
+exw_exit:
+	movem.l	(sp)+,d2-d7/a2-a3
+	unlk	a5
+	rts
+exw_fail:
+	moveq.l	#0,d2
+	moveq.l	#0,d3
+	bra	exw_end
+
 ;--- relocate XMSDE on Disk --------------------------------
 ; <- struct ExtMSDirEntry *Eintrag, struct DiskKey *target;
 
@@ -8842,7 +9614,7 @@ MoveXMSDE:
 	move.l	8(a5),a2		;&ExtMSDirEntry
 	move.w	XMSDE_ExtOffset(a2),d3	;source Offset
 	move.l	XMSDE_ExtKey(a2),d2	;source Block #
-	bne.s	mxms_1
+	bne	mxms_1
 
 	move.w	XMSDE_Offset(a2),d3
 	move.l	XMSDE_Key(a2),d2	;just the standard entry
@@ -8851,29 +9623,29 @@ mxms_1:
 	move.l	(a0)+,d4		;target Block #
 	move.w	(a0),d5			;target Offset
 	cmp.w	d3,d5
-	bne.s	mxms_2
+	bne	mxms_2
 
 	cmp.l	d2,d4
-	beq.w	mxms_skip		;already there
+	beq	mxms_skip		;already there
 mxms_2:
 	move.l	d2,d0
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a2
 	tst.l	d0
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	BlockChanged
 	add.w	d3,a2			;&source
 mxms_block:
 	move.l	d4,d0
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a3
 	tst.l	d0
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	BlockChanged
 	add.w	d5,a3			;&target
@@ -8883,47 +9655,47 @@ mxms_eloop:
 	move.l	(a2)+,(a3)+		;move 1 entry
 	move.l	(a2)+,(a3)+
 	subq.w	#1,d0
-	bgt.s	mxms_eloop
+	bgt	mxms_eloop
 
 	move.b	#MSDEB_DELETED,-MSDE_Sizeof(a2)	;free old entry
 	move.l	8(a5),a0
 	cmp.w	XMSDE_Offset(a0),d3
-	bne.s	mxms_3
+	bne	mxms_3
 
 	cmp.l	XMSDE_Key(a0),d2
-	beq.s	mxms_ready		;all done
+	beq	mxms_ready		;all done
 mxms_3:
 	add.w	#MSDE_Sizeof,d3
 	cmp.w	BlockSize(a4),d3
-	bcs.s	mxms_4			;source: go on in same..
+	bcs	mxms_4			;source: go on in same..
 
 	moveq.l	#0,d3
 	move.l	d2,d0
 	bsr	NextBlock
 	move.l	d0,d2
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	ReadDirBlock
 	move.l	d0,a2			;..or next block
 	tst.l	d0
-	beq.w	mxms_end
+	beq	mxms_end
 
 	bsr	BlockChanged
 mxms_4:
 	add.w	#MSDE_Sizeof,d5
 	cmp.w	BlockSize(a4),d5
-	bcs.s	mxms_entry		;target: go on in same..
+	bcs	mxms_entry		;target: go on in same..
 
 	moveq.l	#0,d5
 	move.l	d4,d0
 	bsr	NextBlock
 	move.l	d0,d4
-	bra.s	mxms_block		;..or next block
+	bra	mxms_block		;..or next block
 
 mxms_skip:
 	move.l	XMSDE_Key(a2),d4
 	move.w	XMSDE_Offset(a2),d5
-	bra.s	mxms_cont
+	bra	mxms_cont
 
 mxms_ready:
 	move.l	8(a5),a2		;&XMSDE
@@ -8932,7 +9704,7 @@ mxms_ready:
 	move.l	d4,XMSDE_Key(a2)
 	move.w	d5,XMSDE_Offset(a2)	;new position
 	tst.l	XMSDE_ExtKey(a2)
-	beq.s	mxms_5
+	beq	mxms_5
 
 	move.l	12(a5),a0
 	move.l	(a0)+,XMSDE_ExtKey(a2)
@@ -9031,6 +9803,8 @@ fdp_done\@:
 WXU_BUF		= -8*13*2
 
 WriteXMSDE:
+	cmp.w	#-2,FATType(a4)
+	beq	WriteXMSDEx
 	link.w	a5,#WXU_BUF
 	movem.l	d2-d5/a2-a3,-(sp)
 	move.l	8(a5),a3		;&source
@@ -9329,7 +10103,7 @@ rxms_end:
 
 rxms_error:
 	moveq.l	#0,d0
-	bra.s	rxms_end
+	bra	rxms_end
 
 ;- - the long name from the units of all extended entries - -
 
@@ -10417,6 +11191,8 @@ EXD_BLOCK	= -16
 EXD_BCOUNT	= -17
 
 ExtendDir:
+	cmp.w	#-2,FATType(a4)
+	beq	ExtendDirEx
 	link.w	a5,#-20
 	move.l	a2,-(sp)
 	move.l	8(a5),a0		;&XLock
@@ -11565,6 +12341,7 @@ exm_upcase:
 	move.l	d0,ExUpcaseLen(a4)
 	bra	exm_next
 exm_done:
+	bsr	ExLoadUpper
 	moveq.l	#0,d0
 	move.l	d0,BackgroundData(a4)
 	move.l	d0,FreeClusters(a4)
@@ -11579,6 +12356,247 @@ exm_nobitmap:
 	move.l	#ID_WRITE_PROT,DiskState(a4)
 exm_end:
 	movem.l	(sp)+,d2-d3/a2
+	rts
+
+;--- allocation bitmap access ------------------------------
+; The bitmap is contiguous. Bit n of the map is cluster n+2. It is read
+; through the single block buffer; changed blocks go out with the others.
+; d0 <- byte offset in the bitmap;
+; d0 -> &byte or 0, a0 -> &BlockBuffer, d1 -> bytes left in the block
+
+ExBitmapByte:
+	movem.l	d2-d3,-(sp)
+	move.l	d0,d2
+	move.l	ExBitmapLen(a4),d1
+	cmp.l	d1,d0
+	bcc	ebb_fail		;beyond the map
+	move.l	ExBitmapClu(a4),d0
+	bsr	Cluster2Block
+	move.w	BlockShift(a4),d3
+	move.l	d2,d1
+	lsr.l	d3,d1
+	add.l	d1,d0
+	bsr	ReadSingle
+	tst.l	d0
+	beq	ebb_end
+	move.l	d2,d1
+	and.l	BlockMask(a4),d1
+	add.l	d1,d0			;&byte
+	move.l	BlockMask(a4),d2
+	addq.l	#1,d2
+	sub.l	d1,d2
+	move.l	d2,d1			;bytes left in the block
+	bra	ebb_end
+ebb_fail:
+	moveq.l	#0,d0
+ebb_end:
+	movem.l	(sp)+,d2-d3
+	rts
+
+;--- take the first free cluster of a range ----------------
+; d2 <- first bit index, d3 <- end bit index (exclusive);
+; d0 -> bit index (now set) or -1 if the range is full or -2 on read error
+
+ExScanFree:
+	movem.l	d4-d7/a2-a3,-(sp)
+esf_block:
+	cmp.l	d3,d2
+	bcc	esf_none
+	move.l	d2,d0
+	lsr.l	#3,d0
+	bsr	ExBitmapByte
+	tst.l	d0
+	beq	esf_error
+	move.l	d0,a2
+	move.l	a0,a3
+	move.l	d1,d7			;bytes left in this block
+	moveq.l	#7,d4
+	and.l	d2,d4			;bits to skip in the first byte
+esf_byte:
+	cmp.l	d3,d2
+	bcc	esf_none
+	moveq.l	#0,d0
+	move.b	(a2),d0
+	tst.w	d4
+	beq	esf_nomask
+	moveq.l	#1,d5
+	lsl.l	d4,d5
+	subq.l	#1,d5
+	or.l	d5,d0			;skipped bits count as taken
+esf_nomask:
+	cmp.b	#$ff,d0
+	bne	esf_found
+	and.l	#-8,d2
+	addq.l	#8,d2			;next byte
+	moveq.l	#0,d4
+	addq.l	#1,a2
+	subq.l	#1,d7
+	bne	esf_byte
+	bra	esf_block
+esf_found:
+	not.b	d0
+	moveq.l	#0,d6
+esf_bit:
+	lsr.b	#1,d0
+	bcs	esf_hit
+	addq.l	#1,d6
+	bra	esf_bit
+esf_hit:
+	and.l	#-8,d2
+	add.l	d6,d2			;bit index
+	cmp.l	d3,d2
+	bcc	esf_none		;free bit lies behind the range
+	moveq.l	#1,d5
+	lsl.b	d6,d5
+	or.b	d5,(a2)
+	move.l	a2,d0
+	move.l	a3,a0
+	bsr	BlockChanged
+	move.l	d2,d0
+	bra	esf_end
+esf_none:
+	moveq.l	#-1,d0
+	bra	esf_end
+esf_error:
+	moveq.l	#-2,d0
+esf_end:
+	movem.l	(sp)+,d4-d7/a2-a3
+	rts
+
+;--- allocate one cluster ----------------------------------
+; d0 <- cluster to start looking at (hint);
+; d0 -> cluster # (marked used) or -1 if full or -2 on read error
+
+ExAllocCluster:
+	movem.l	d2-d3/d6-d7,-(sp)
+	move.l	LastCluster(a4),d7
+	subq.l	#1,d7			;# clusters = # bits
+	move.l	d0,d2
+	subq.l	#2,d2
+	bcc	eac_1
+	moveq.l	#0,d2
+eac_1:
+	cmp.l	d7,d2
+	bcs	eac_2
+	moveq.l	#0,d2			;hint outside the volume
+eac_2:
+	move.l	d2,d6
+	move.l	d7,d3
+	bsr	ExScanFree		;hint up to the end..
+	tst.l	d0
+	bpl	eac_ok
+	cmp.l	#-2,d0
+	beq	eac_end
+	moveq.l	#0,d2
+	move.l	d6,d3
+	bsr	ExScanFree		;..then from the beginning
+	tst.l	d0
+	bmi	eac_end
+eac_ok:
+	addq.l	#2,d0			;1. cluster has # 2
+eac_end:
+	movem.l	(sp)+,d2-d3/d6-d7
+	rts
+
+;--- set or clear the bitmap bit of a cluster --------------
+; d0 <- cluster #, d1 <- 0 or 1;
+; d0 -> BOOL success
+
+ExBitSet:
+	movem.l	d2-d4/a2,-(sp)
+	move.l	d1,d4
+	cmp.l	LastCluster(a4),d0
+	bhi	ebs_fail
+	subq.l	#2,d0
+	bcs	ebs_fail
+	moveq.l	#7,d3
+	and.l	d0,d3			;bit
+	lsr.l	#3,d0
+	bsr	ExBitmapByte
+	tst.l	d0
+	beq	ebs_fail
+	move.l	d0,a2
+	bset	d3,(a2)
+	tst.l	d4
+	bne	ebs_changed
+	bclr	d3,(a2)
+ebs_changed:
+	move.l	a2,d0
+	bsr	BlockChanged
+	moveq.l	#TRUE,d0
+	bra	ebs_end
+ebs_fail:
+	moveq.l	#FALSE,d0
+ebs_end:
+	movem.l	(sp)+,d2-d4/a2
+	rts
+
+;--- turn the virtual chain of a contiguous object into a FAT chain
+; d0 <- cluster # somewhere in the run;
+; d0 -> BOOL success; objects with a FAT chain pass unchanged
+
+ExMaterialize:
+	movem.l	d2-d6/a2,-(sp)
+	move.l	d0,d2
+	move.l	VolumeNode(a4),d0
+	beq	emt_ok
+	move.l	d0,a2
+	move.l	XDOL_XLockList(a2),a2
+emt_loop:
+	tst.l	(a2)
+	beq	emt_ok			;no contiguous object: nothing to do
+	tst.b	XL_MSDE+MSDE_unused1(a2)
+	beq	emt_next
+	move.l	XL_MSDE+MSDE_FSize(a2),d0
+	move.l	XL_MSDE+XMSDE_SizeHi(a2),d1
+	bsr	ExClusters
+	move.l	d0,d3			;clusters in the run
+	moveq.l	#0,d4
+	move.w	XL_MSDE+MSDE_1H(a2),d4
+	swap	d4
+	move.w	XL_MSDE+MSDE_1L(a2),d4	;first cluster
+	move.l	d2,d1
+	sub.l	d4,d1
+	bcs	emt_next
+	cmp.l	d3,d1
+	bcs	emt_found
+emt_next:
+	move.l	(a2),a2
+	bra	emt_loop
+emt_found:
+	move.l	d3,d5
+	subq.l	#1,d5			;links to write
+	move.l	d4,d6
+emt_link:
+	tst.l	d5
+	beq	emt_last
+	move.l	d6,d0
+	move.l	d6,d1
+	addq.l	#1,d1
+	bsr	PutFATEntry
+	tst.l	d0
+	beq	emt_fail
+	addq.l	#1,d6
+	subq.l	#1,d5
+	bra	emt_link
+emt_last:
+	move.l	d6,d0
+	moveq.l	#-1,d1
+	bsr	PutFATEntry
+	tst.l	d0
+	beq	emt_fail
+	clr.b	XL_MSDE+MSDE_unused1(a2)	;now an ordinary chain
+	move.l	XL_Parent(a2),d0
+	beq	emt_ok
+	move.l	d0,a0
+	or.w	#$8000,XL_Flags(a0)
+emt_ok:
+	moveq.l	#TRUE,d0
+	bra	emt_end
+emt_fail:
+	moveq.l	#FALSE,d0
+emt_end:
+	movem.l	(sp)+,d2-d6/a2
 	rts
 
 ;--- count free clusters in the allocation bitmap ----------
@@ -11687,7 +12705,14 @@ seb_finished:
 	bsr	CheckMedia
 	bne	seb_abort
 	clr.l	BackgroundJob(a4)
-	move.l	#ID_WRITE_PROT,DiskState(a4) ;exFAT is read only so far
+	moveq.l	#ID_WRITE_PROT,d0
+	btst	#1,PhysFlags+1(a4)	;if allowed..
+	beq	seb_state
+	tst.w	SoftLocked(a4)
+	bne	seb_state
+	moveq.l	#ID_VALIDATED,d0
+seb_state:
+	move.l	d0,DiskState(a4)	;..give write permission
 	tst.l	d4
 	bne	seb_save
 	moveq.l	#2,d4			;"everything full"
@@ -12051,6 +13076,7 @@ WriteBlocksChecked:
 ;--- free --------------------------------------------------
 
 FreeFATBuf:
+	bsr	ExFreeUpper
 	bsr	FreeFATFlags
 	move.l	FATBuffer(a4),d1
 	beq.s	ffb_end
@@ -12401,6 +13427,12 @@ PutFATEntry:
 	tst.l	d0
 	beq.w	pfe_error
 	move.l	d0,a0
+	cmp.w	#-2,FATType(a4)
+	bne	pfe_not_ex
+	ReverseL d2
+	move.l	d2,(a0)			;all 32 bit are used
+	bra	pfe_ok
+pfe_not_ex:
 	ReverseL d2
 	and.b	#$0f,d2			;only 28bit are actually used
 	move.l	(a0),d0
@@ -12492,6 +13524,8 @@ xch_readfail:
 	moveq.l	#-1,d2
 	bra.w	xch_end			;no allocation state changed yet
 xch_add:
+	cmp.w	#-2,FATType(a4)
+	beq	xch_exfat
 	subq.l	#1,FreeClusters(a4)
 	bcs.s	xch_error		;Disk full
 
@@ -12521,6 +13555,7 @@ xch_2:
 	tst.l	d0			;..for free Clusters
 	bne.s	xch_loop
 
+xch_found:
 	move.l	d2,d0
 	moveq.l	#-1,d1
 	bsr	PutFATEntry		;found Cluster = "end of chain"
@@ -12546,6 +13581,30 @@ xch_scanfail:
 	addq.l	#1,FreeClusters(a4)	;revoke subtraction, retain read error
 	moveq.l	#-1,d2			;"error"
 	bra.s	xch_end
+
+;	exFAT: contiguous objects get their FAT chain first, then the
+;	allocation bitmap supplies the new cluster.
+xch_exfat:
+	tst.l	d2
+	ble	xch_xnew
+	move.l	d2,d0
+	bsr	ExMaterialize
+	tst.l	d0
+	beq	xch_readfail
+xch_xnew:
+	subq.l	#1,FreeClusters(a4)
+	bcs	xch_error		;Disk full
+	move.l	d2,d4			;predictor
+	move.l	NextFreeCluster(a4),d0
+	bsr	ExAllocCluster
+	tst.l	d0
+	bmi	xch_xfail
+	move.l	d0,d2
+	bra	xch_found
+xch_xfail:
+	cmp.l	#-2,d0
+	beq	xch_scanfail		;read error
+	bra	xch_error		;volume full
 
 ;--- free cluster chain ------------------------------------
 ; d0 <- ULONG StartClustersummer;
@@ -12574,6 +13633,14 @@ fch_loop:
 	bsr	PutFATEntry		;..delete entry
 	tst.l	d0
 	beq.s	fch_partial
+	cmp.w	#-2,FATType(a4)
+	bne	fch_nobit
+	move.l	a2,d0
+	moveq.l	#0,d1
+	bsr	ExBitSet		;..and release in the bitmap
+	tst.l	d0
+	beq	fch_partial
+fch_nobit:
 	tst.l	d4
 	beq.s	fch_hint
 	cmp.l	a2,d4
@@ -13168,15 +14235,37 @@ ufc_end:
 ;    chain.
 
 SeekFilePosEx:
+	move.l	4(sp),a0		;xfh
+	move.l	XFH_XLock(a0),a1
 	move.l	8(sp),d0		;offset
-	moveq.l	#0,d1
+	move.l	12(sp),d1		;mode
+	tst.l	XL_MSDE+XMSDE_SizeHi(a1)
+	bne	sfe_big
+	tst.l	d1			;below 4 Gbyte the position wraps
+	beq	sfe_cur32		;at 32 bits, as on FAT
+	cmp.l	#1,d1
+	bne	sfe_zext		;OFFSET_BEGINNING or invalid
+	add.l	XL_MSDE+MSDE_FSize(a1),d0
+	bra	sfe_beg32
+sfe_cur32:
+	add.l	XFH_CurrentPos(a0),d0
+sfe_beg32:
+	moveq.l	#-1,d1			;OFFSET_BEGINNING
+	bra	sfe_zext
+sfe_big:
+	cmp.l	#-1,d1
+	beq	sfe_zext		;from the beginning: never negative
+	sub.l	a1,a1
 	tst.l	d0
-	bpl	sfe_sext
-	moveq.l	#-1,d1
-sfe_sext:
-	move.l	12(sp),-(sp)		;mode
+	bpl	sfe_call
+	subq.l	#1,a1			;sign extended
+	bra	sfe_call
+sfe_zext:
+	sub.l	a1,a1
+sfe_call:
+	move.l	d1,-(sp)		;mode
 	move.l	d0,-(sp)		;offset low
-	move.l	d1,-(sp)		;offset high
+	move.l	a1,-(sp)		;offset high
 	move.l	12+4(sp),-(sp)		;xfh
 	bsr	SeekFilePos64
 	add.w	#16,sp
@@ -13653,9 +14742,13 @@ WTF_POS		= -8
 ;-10.w unused
 WTF_MODE	= -12
 WTF_FSIZE	= -16
+WTF_POSHI	= -20			;position, high longword
+WTF_SIZEHI	= -24			;file size after the write
+WTF_SIZELO	= -28
+WTF_FRAME	= -28
 
 WriteToFile:
-	link.w	a5,#WTF_FSIZE
+	link.w	a5,#WTF_FRAME
 	movem.l	d2-d7/a2-a3,-(sp)
 	move.l	8(a5),a2		;&FileHandleExtension
 	move.l	12(a5),a3		;&source
@@ -13693,6 +14786,11 @@ wtf_start:
 	move.l	XL_FileChain(a0),d7
 	move.l	XFH_CurrentPos(a2),d5
 	move.l	d5,WTF_POS(a5)
+	cmp.w	#-2,FATType(a4)
+	bne	wtf_start32
+	bsr	ExWtfStart
+	bra	wtf_3
+wtf_start32:
 	move.l	d5,d0
 	add.l	d4,d0			;new Position
 	cmp.l	WTF_FSIZE(a5),d0
@@ -13781,10 +14879,17 @@ wtf_spart:
 	move.l	d3,d1
 	bsr	BufScan
 	move.l	d1,d5			;# blocks for direct transfer
-	bne.s	wtf_direct
+	bne	wtf_direct
 
 wtf_bufauto:
 	moveq.l	#RB_FILENEW,d6
+	cmp.w	#-2,FATType(a4)
+	bne	wtf_ba32
+	bsr	ExWtfEnlarging
+	tst.l	d0
+	bne	wtf_buffered
+	bra	wtf_bufread
+wtf_ba32:
 	move.l	WTF_POS(a5),d0
 	add.l	d4,d0			;when enlarging a file,..
 	move.l	XFH_XLock(a2),a0
@@ -13817,12 +14922,15 @@ wtf_bcopy:
 	sub.l	d0,d3			;mark progress
 	sub.l	d0,d4
 	add.l	d0,WTF_POS(a5)
+	bcc	wtf_bnc
+	addq.l	#1,WTF_POSHI(a5)
+wtf_bnc:
 	add.l	d0,a3
 	CALLEXEC CopyMem		;put part
 	addq.l	#1,d2			;next Cluster
 	moveq.l	#0,d5			;no more offset
 	tst.l	d3
-	bne.s	wtf_spart		;resume same swath,..
+	bne	wtf_spart		;resume same swath,..
 
 	tst.l	d4
 	bne.w	wtf_swath		;..or find next one
@@ -13836,7 +14944,7 @@ wtf_direct:
 	bsr	_Write
 wtf_ereturn:
 	cmp.l	d0,d5
-	bne.s	wtf_ready		;write error
+	bne	wtf_ready		;write error
 
 	move.w	BlockShift(a4),d1
 	move.l	d5,d0
@@ -13844,6 +14952,9 @@ wtf_ereturn:
 	sub.l	d0,d3
 	sub.l	d0,d4
 	add.l	d0,WTF_POS(a5)
+	bcc	wtf_dnc
+	addq.l	#1,WTF_POSHI(a5)
+wtf_dnc:
 	add.l	d0,a3
 	move.w	ClusterShift(a4),d1
 	move.l	d5,d0
@@ -13891,7 +15002,7 @@ wtf_eend:
 	move.l	d5,d0
 	sub.l	d3,d0
 	movem.l	(sp)+,d2-d4/a2-a3
-	bra.s	wtf_ereturn
+	bra	wtf_ereturn
 
 ;- - summary - - - - - - - - - - - - - - - - - - - - - - - -
 
@@ -13899,6 +15010,24 @@ wtf_ready:				;all done!!!
 	move.w	#1,XFH_Changed(a2)	;"file changed"
 	move.l	XFH_XLock(a2),a0
 	move.l	WTF_POS(a5),d1
+	cmp.w	#-2,FATType(a4)
+	bne	wtf_r32
+	move.l	WTF_POSHI(a5),d2
+	cmp.l	XL_MSDE+XMSDE_SizeHi(a0),d2
+	bcs	wtf_rx_pos		;below the size
+	bhi	wtf_rx_size
+	cmp.l	XL_MSDE+MSDE_FSize(a0),d1
+	bcs	wtf_rx_pos
+wtf_rx_size:
+	move.l	d1,XL_MSDE+MSDE_FSize(a0) ;file has been enlarged
+	move.l	d2,XL_MSDE+XMSDE_SizeHi(a0)
+	move.l	XL_Parent(a0),a1
+	or.w	#$8000,XL_Flags(a1)
+wtf_rx_pos:
+	move.l	d1,XFH_CurrentPos(a2)
+	move.l	d2,XFH_PosHi(a2)
+	bra	wtf_r1b
+wtf_r32:
 	cmp.l	XL_MSDE+MSDE_FSize(a0),d1
 	bcs.s	wtf_r1
 
@@ -13907,6 +15036,7 @@ wtf_ready:				;all done!!!
 	or.w	#$8000,XL_Flags(a1)
 wtf_r1:
 	move.l	d1,XFH_CurrentPos(a2)	;always advance position by bytes written
+wtf_r1b:
 	tst.l	d4
 	bne.s	wtf_rwalk		;partial write: recompute current cluster
 	move.l	WTF_CLUSTER(a5),XFH_Cluster(a2)
@@ -13925,6 +15055,16 @@ wtf_rw_lo:
 	move.w	XL_MSDE+MSDE_1L(a0),d0
 	move.w	BlockShift(a4),d3
 	add.w	ClusterShift(a4),d3
+	cmp.w	#-2,FATType(a4)
+	bne	wtf_rw32
+	move.l	d0,-(sp)		;first cluster
+	move.l	d1,d0
+	move.l	WTF_POSHI(a5),d1
+	bsr	ExPos2Idx
+	move.l	d0,d1
+	move.l	(sp)+,d0
+	bra	wtf_rw_test
+wtf_rw32:
 	lsr.l	d3,d1			;d1 = cluster index of WTF_POS
 	bra.s	wtf_rw_test
 wtf_rw_walk:
@@ -13945,11 +15085,80 @@ wtf_r2:
 	bsr	UpdateFileChain
 	bra.w	wtf_end
 
+;--- WriteToFile, exFAT: 64-bit position and size ----------
+; a2 <- &FileHandleExtension, d4 <- length, a5 <- WriteToFile frame;
+; sets WTF_POSHI, the size after the write in WTF_SIZEHI/LO and
+; WTF_FSIZE for ReadBlocks (end of file as a position near the current
+; one, modulo 2^32). Preserves d5 and d7.
+
+ExWtfStart:
+	movem.l	d2-d3,-(sp)
+	move.l	XFH_XLock(a2),a0
+	move.l	XFH_PosHi(a2),WTF_POSHI(a5)
+	move.l	XFH_CurrentPos(a2),d0
+	move.l	XFH_PosHi(a2),d1
+	add.l	d4,d0
+	bcc	wsx_1
+	addq.l	#1,d1			;end of the write
+wsx_1:
+	move.l	XL_MSDE+MSDE_FSize(a0),d2
+	move.l	XL_MSDE+XMSDE_SizeHi(a0),d3
+	cmp.l	d3,d1
+	bhi	wsx_grow
+	bcs	wsx_keep
+	cmp.l	d2,d0
+	bls	wsx_keep
+wsx_grow:
+	move.l	d0,d2
+	move.l	d1,d3			;the file grows
+wsx_keep:
+	move.l	d2,WTF_SIZELO(a5)
+	move.l	d3,WTF_SIZEHI(a5)
+	move.l	d2,d0
+	move.l	d3,d1
+	sub.l	XFH_CurrentPos(a2),d0
+	move.l	XFH_PosHi(a2),d2
+	subx.l	d2,d1			;size - position
+	bne	wsx_big
+	tst.l	d0
+	bpl	wsx_pseudo
+wsx_big:
+	move.l	#$7fffffff,d0
+wsx_pseudo:
+	add.l	XFH_CurrentPos(a2),d0
+	move.l	d0,WTF_FSIZE(a5)
+	movem.l	(sp)+,d2-d3
+	rts
+
+; d0 -> -1 if the rest of the write reaches or passes the end of the file
+
+ExWtfEnlarging:
+	move.l	WTF_POS(a5),d0
+	move.l	WTF_POSHI(a5),d1
+	add.l	d4,d0
+	bcc	wen_1
+	addq.l	#1,d1
+wen_1:
+	move.l	XFH_XLock(a2),a0
+	cmp.l	XL_MSDE+XMSDE_SizeHi(a0),d1
+	bhi	wen_yes
+	bcs	wen_no
+	cmp.l	XL_MSDE+MSDE_FSize(a0),d0
+	bcc	wen_yes
+wen_no:
+	moveq.l	#0,d0
+	rts
+wen_yes:
+	moveq.l	#-1,d0
+	rts
+
 ;--- alter file length -------------------------------------
 ; <- struct FileHandleExtension *xfh, LONG new length, LONG mode;
 ; -> LONG new length or -1;
 
 SetFileSize:
+	cmp.w	#-2,FATType(a4)
+	beq	SetFileSizeLegacy
 	movem.l	d2-d5/a2-a3,-(sp)
 	move.l	28(sp),a2		;&FileHandleExtension
 	move.l	XFH_XLock(a2),a3	;&XLock
@@ -14194,6 +15403,394 @@ sfs_failed:
 	moveq.l	#-1,d0
 	bra.s	sfs_end
 
+;--- alter the length of an exFAT file, 64-bit -------------
+; <- struct FileHandleExtension *xfh, LONG offset (signed), LONG mode;
+; -> LONG new length or -1 (the low longword; 2 Gbyte -1 if the file
+;    is larger)
+
+SetFileSizeLegacy:
+	move.l	8(sp),d0		;offset
+	moveq.l	#0,d1
+	tst.l	d0
+	bpl	sfl_sext
+	moveq.l	#-1,d1
+sfl_sext:
+	move.l	12(sp),-(sp)		;mode
+	move.l	d0,-(sp)		;offset low
+	move.l	d1,-(sp)		;offset high
+	move.l	12+4(sp),-(sp)		;xfh
+	bsr	SetFileSizeEx
+	add.w	#16,sp
+	tst.l	d1
+	bmi	sfl_end			;error: -1 in d0 as well
+	bne	sfl_big
+	tst.l	d0
+	bpl	sfl_end
+sfl_big:
+	move.l	#$7fffffff,d0
+sfl_end:
+	rts
+
+; <- struct FileHandleExtension *xfh, LONG offset high, ULONG offset
+;    low, LONG mode;
+; -> d0.l/d1.l = new length low/high, d1 = -1 and d0 = -1 on error
+
+SX_NEWLO	= -4
+SX_NEWHI	= -8
+SX_CN		= -12			;clusters after
+SX_CO		= -16			;clusters before
+
+SetFileSizeEx:
+	link.w	a5,#-16
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	8(a5),a2		;&FileHandleExtension
+	move.l	XFH_XLock(a2),a3	;&XLock
+	move.l	XL_Volume(a3),d0
+	cmp.l	VolumeNode(a4),d0
+	bne	sx_notmounted
+	moveq.l	#ID_VALIDATED,d0
+	cmp.l	DiskState(a4),d0
+	bne	sx_diskprot
+	btst	#0,XL_MSDE+MSDE_Flags(a3)
+	bne	sx_fileprot
+
+;- - highest position of the other handles - - - - - - - - -
+
+	moveq.l	#0,d6
+	moveq.l	#0,d7
+	move.l	FileList(a4),d2
+	bra	sx_snext
+sx_scan:
+	cmp.l	XFH_XLock(a0),a3
+	bne	sx_snext
+	cmp.l	a0,a2
+	beq	sx_snext
+	move.l	XFH_PosHi(a0),d1
+	cmp.l	d1,d7
+	bhi	sx_snext
+	bcs	sx_take
+	move.l	XFH_CurrentPos(a0),d0
+	cmp.l	d0,d6
+	bcc	sx_snext
+sx_take:
+	move.l	XFH_PosHi(a0),d7
+	move.l	XFH_CurrentPos(a0),d6
+sx_snext:
+	move.l	d2,a0
+	move.l	(a0),d2
+	bne	sx_scan
+
+;- - new length - - - - - - - - - - - - - - - - - - - - - -
+
+	move.l	20(a5),d1		;mode
+	beq	sx_cur
+	addq.l	#1,d1
+	beq	sx_beg
+	subq.l	#2,d1
+	bne	sx_seekerr
+	move.l	XL_MSDE+MSDE_FSize(a3),d4
+	move.l	XL_MSDE+XMSDE_SizeHi(a3),d5
+	bra	sx_add
+sx_beg:
+	moveq.l	#0,d4
+	moveq.l	#0,d5
+	bra	sx_add
+sx_cur:
+	move.l	XFH_CurrentPos(a2),d4
+	move.l	XFH_PosHi(a2),d5
+sx_add:
+	add.l	16(a5),d4
+	move.l	12(a5),d0
+	addx.l	d0,d5
+	bmi	sx_seekerr		;less than 0 bytes??
+	cmp.l	d7,d5
+	bhi	sx_known
+	bcs	sx_raise
+	cmp.l	d6,d4
+	bcc	sx_known
+sx_raise:
+	move.l	d6,d4			;dont pull the rug from under other accessors
+	move.l	d7,d5
+sx_known:
+	move.l	d4,SX_NEWLO(a5)
+	move.l	d5,SX_NEWHI(a5)
+	move.l	d4,d0
+	move.l	d5,d1
+	bsr	ExClusters
+	move.l	d0,SX_CN(a5)
+	move.l	XL_MSDE+MSDE_FSize(a3),d0
+	move.l	XL_MSDE+XMSDE_SizeHi(a3),d1
+	bsr	ExClusters
+	move.l	d0,SX_CO(a5)
+	move.l	SX_CN(a5),d0
+	cmp.l	SX_CO(a5),d0
+	beq	sx_same
+	bcs	sx_cut
+	bra	sx_append
+
+;- - cluster chain unchanged - - - - - - - - - - - - - - - -
+
+sx_same:
+	move.l	XFH_PosHi(a2),d0
+	cmp.l	SX_NEWHI(a5),d0
+	bcs	sx_ok
+	bhi	sx_limit
+	move.l	XFH_CurrentPos(a2),d0
+	cmp.l	SX_NEWLO(a5),d0
+	bls	sx_ok
+sx_limit:
+	move.l	SX_NEWLO(a5),XFH_CurrentPos(a2)	;limit new Position..
+	move.l	SX_NEWHI(a5),XFH_PosHi(a2)	;..to new end of file
+	tst.l	XFH_Cluster(a2)
+	bpl	sx_ok
+	move.l	XL_FileChain(a3),XFH_Cluster(a2) ;go back to last valid Cluster
+	bra	sx_ok
+
+;- - cut off clusters - - - - - - - - - - - - - - - - - - -
+
+sx_cut:
+	moveq.l	#0,d0
+	move.w	XL_MSDE+MSDE_1H(a3),d0
+	swap	d0
+	move.w	XL_MSDE+MSDE_1L(a3),d0	;first cluster
+	move.l	SX_CN(a5),d2		;# remaining clusters
+	bne	sx_unext
+	moveq.l	#0,d3
+	move.l	d0,d4			;free entire chain
+	bra	sx_ufree
+sx_unext:
+	tst.b	XL_MSDE+MSDE_unused1(a3)
+	beq	sx_uloop
+	add.l	d2,d0			;contiguous: the last remaining cluster
+	subq.l	#1,d0			;is known without walking
+	bra	sx_ulast
+sx_uwalk:
+	bsr	NextCluster		;skip clusters 0...n-1
+sx_uloop:
+	cmp.l	#FAT_READ_ERROR,d0
+	beq	sx_failed
+	tst.l	d0
+	ble	sx_seekerr
+	subq.l	#1,d2
+	bgt	sx_uwalk
+sx_ulast:
+	move.l	d0,d2			;last remaining cluster
+	bsr	NextCluster
+	cmp.l	#FAT_READ_ERROR,d0
+	beq	sx_failed
+	move.l	d0,d4			;first cluster to free
+	move.l	d2,d0
+	moveq.l	#-1,d1
+	bsr	PutFATEntry		;new end of chain
+	tst.l	d0
+	beq	sx_failed
+	moveq.l	#-1,d3
+sx_ufree:
+	move.l	d4,d0
+	bsr	FreeChain		;free the clusters behind
+	tst.l	d0
+	beq	sx_failed
+	move.l	SX_NEWLO(a5),XL_FilePos(a3)
+	move.l	SX_NEWHI(a5),XL_FilePosHi(a3)
+	move.l	d2,XL_FileChain(a3)
+	move.l	SX_NEWLO(a5),d0
+	or.l	SX_NEWHI(a5),d0
+	bne	sx_ufreed
+	clr.w	XL_MSDE+MSDE_1L(a3)	;empty file
+	clr.w	XL_MSDE+MSDE_1H(a3)
+	cmp.w	#-2,FATType(a4)
+	bne	sx_ufreed
+	clr.b	XL_MSDE+MSDE_unused1(a3)	;no run left to be contiguous
+sx_ufreed:
+	exg.l	d3,d4			;for sx_adjust
+	move.l	XFH_PosHi(a2),d0
+	cmp.l	SX_NEWHI(a5),d0
+	bcs	sx_adjust
+	bhi	sx_ulimit
+	move.l	XFH_CurrentPos(a2),d0
+	cmp.l	SX_NEWLO(a5),d0
+	bls	sx_adjust
+sx_ulimit:
+	move.l	SX_NEWLO(a5),XFH_CurrentPos(a2)	;limit new Position..
+	move.l	SX_NEWHI(a5),XFH_PosHi(a2)	;..to new end of file
+	moveq.l	#0,d1			;empty file: extension remaps cluster 0
+	move.l	SX_NEWLO(a5),d0
+	or.l	SX_NEWHI(a5),d0
+	beq	sx_u2
+	moveq.l	#-1,d1
+	move.l	ClusterMask(a4),d0
+	and.l	SX_NEWLO(a5),d0
+	beq	sx_u2
+	move.l	d2,d1
+sx_u2:
+	move.l	d1,XFH_Cluster(a2)
+	bra	sx_adjust
+
+;- - append clusters - - - - - - - - - - - - - - - - - - - -
+
+sx_append:
+	move.l	SX_CN(a5),d3
+	move.l	d3,d2
+	sub.l	SX_CO(a5),d2		;# clusters to be appended
+	move.l	XL_FileChain(a3),d0
+	bsr	ExtendChain
+	move.l	d0,d4			;first new cluster..
+	bmi	sx_abreak
+	move.l	SX_CO(a5),d1
+	bne	sx_anext
+	move.w	d0,XL_MSDE+MSDE_1L(a3)	;..and maybe first in file
+	swap	d0
+	move.w	d0,XL_MSDE+MSDE_1H(a3)
+	swap	d0
+	bra	sx_anext
+sx_aloop:
+	bsr	ExtendChain		;extend chain
+	tst.l	d0
+	bmi	sx_abreak
+sx_anext:
+	move.l	d0,XL_FileChain(a3)
+	subq.l	#1,d2
+	bgt	sx_aloop
+	bra	sx_aok
+sx_abreak:
+	cmp.w	#221,ErrorNum(a4)	;only disk-full permits a partial resize
+	bne	sx_failed
+	move.l	d3,d0
+	sub.l	d2,d0			;clusters we got
+	move.w	BlockShift(a4),d1
+	add.w	ClusterShift(a4),d1
+	move.l	d0,d2
+	lsl.l	d1,d2
+	move.l	d2,SX_NEWLO(a5)		;disk full, stop here..
+	neg.w	d1
+	add.w	#32,d1
+	lsr.l	d1,d0
+	move.l	d0,SX_NEWHI(a5)		;..and limit new length
+sx_aok:
+	move.l	SX_NEWLO(a5),XL_FilePos(a3)
+	move.l	SX_NEWHI(a5),XL_FilePosHi(a3)
+	moveq.l	#0,d3
+	tst.l	SX_CO(a5)
+	bne	sx_ok			;FindCluster serves handles at the old end
+
+;- - adjust any affected open file handles - - - - - - - -
+
+sx_adjust:
+	move.l	FileList(a4),d2
+	bra	sx_dnext
+sx_dloop:
+	cmp.l	XFH_XLock(a0),a3
+	bne	sx_dnext
+	cmp.l	XFH_Cluster(a0),d3
+	bne	sx_dnext
+	move.l	d4,XFH_Cluster(a0)
+sx_dnext:
+	move.l	d2,a0
+	move.l	(a0),d2
+	bne	sx_dloop
+sx_ok:
+	move.w	#1,XFH_Changed(a2)
+	move.l	SX_NEWLO(a5),XL_MSDE+MSDE_FSize(a3)
+	move.l	SX_NEWHI(a5),XL_MSDE+XMSDE_SizeHi(a3)
+	move.l	SX_NEWLO(a5),d0
+	move.l	SX_NEWHI(a5),d1
+sx_end:
+	movem.l	(sp)+,d2-d7/a2-a3
+	unlk	a5
+	rts
+
+sx_notmounted:
+	move.w	#218,d0
+	bra	sx_error
+sx_diskprot:
+	move.w	#214,d0
+	bra	sx_error
+sx_fileprot:
+	move.w	#223,d0
+	bra	sx_error
+sx_seekerr:
+	move.w	#219,d0
+sx_error:
+	move.w	d0,ErrorNum(a4)
+sx_failed:
+	moveq.l	#-1,d0
+	moveq.l	#-1,d1
+	bra	sx_end
+
+;--- DOS packets with 64-bit values (OS4 family) -----------
+; ACTION_CHANGE_FILE_POSITION64 8001, ACTION_GET_FILE_POSITION64 8002,
+; ACTION_CHANGE_FILE_SIZE64 8003, ACTION_GET_FILE_SIZE64 8004.
+; Packet: Res0 12 (-3 marks a 64-bit answer), Res2 16, Res1 24 (high
+; longword first), Arg1 32 (handle, one longword), Arg2 40
+; (64-bit offset, high longword first), Arg3 48 (mode).
+
+Action64:
+	cmp.w	#-2,FATType(a4)
+	bne	s_unknown		;only exFAT has the 64-bit paths
+	move.l	32(a2),d0
+	bsr	CheckXFH
+	tst.l	d0
+	beq	a64_badfh
+	move.l	d0,a3
+	move.l	DP_Type(a2),d1
+	cmp.w	#8002,d1
+	beq	a64_getpos
+	cmp.w	#8004,d1
+	beq	a64_getsize
+	move.l	48(a2),-(sp)		;mode
+	move.l	44(a2),-(sp)		;offset low
+	move.l	40(a2),-(sp)		;offset high
+	move.l	a3,-(sp)
+	cmp.w	#8001,d1
+	beq	a64_chpos
+	bsr	SetFileSizeEx
+	bra	a64_chdone
+a64_chpos:
+	bsr	SeekFilePos64
+a64_chdone:
+	add.w	#16,sp
+	tst.l	d1
+	bmi	a64_false
+a64_true:
+	moveq.l	#-1,d0
+	move.l	d0,24(a2)
+	move.l	d0,28(a2)
+	clr.l	16(a2)
+	bra	a64_done
+a64_getpos:
+	move.l	XFH_CurrentPos(a3),d0
+	move.l	XFH_PosHi(a3),d1
+	bra	a64_value
+a64_getsize:
+	move.l	XFH_XLock(a3),a0
+	move.l	XL_MSDE+MSDE_FSize(a0),d0
+	move.l	XL_MSDE+XMSDE_SizeHi(a0),d1
+a64_value:
+	move.l	d1,24(a2)
+	move.l	d0,28(a2)
+	clr.l	16(a2)
+	bra	a64_done
+a64_badfh:
+	move.w	#211,ErrorNum(a4)	;invalid lock
+a64_false:
+	clr.l	24(a2)
+	clr.l	28(a2)
+	moveq.l	#0,d0
+	move.w	ErrorNum(a4),d0
+	move.l	d0,16(a2)
+	cmp.w	#8002,DP_Type+2(a2)
+	beq	a64_minus
+	cmp.w	#8004,DP_Type+2(a2)
+	bne	a64_done
+a64_minus:
+	moveq.l	#-1,d0			;the getters answer -1 on errors
+	move.l	d0,24(a2)
+	move.l	d0,28(a2)
+a64_done:
+	moveq.l	#-3,d0
+	move.l	d0,12(a2)
+	bra	s_timer
+
 ;--- intermediate dir refresh (user dir scan) --------------
 ; a0 <- &XLock
 ; d0 -> 0 (nothing to do), 1 (OK)
@@ -14287,6 +15884,14 @@ fo_block:
 	move.l	d0,a3			;&Block contents
 	moveq.l	#0,d3			;Offset
 fo_entry:
+	cmp.w	#-2,FATType(a4)
+	bne	fo_fatentry
+	move.b	(a3),d0
+	beq	fo_freechain		;end of dir
+	cmp.b	#$85,d0
+	beq	fo_notempty		;an object in use
+	bra	fo_enext
+fo_fatentry:
 	move.b	(a3),d0			;MSDE_Name[0]
 	beq.s	fo_freechain		;end of dir
 
@@ -14330,6 +15935,7 @@ fo_2:
 	cmp.w	#-2,FATType(a4)
 	bne	fo_3
 	clr.l	XL_MSDE+XMSDE_SizeHi(a2)	;overlaps ExtNum on FAT
+	clr.b	XL_MSDE+MSDE_unused1(a2)	;no run left to be contiguous
 fo_3:
 	pea	1.w
 	move.l	XL_Parent(a2),-(sp)	;set date of parent..
@@ -14464,6 +16070,12 @@ SetComment:
 	move.w	d0,d2
 	beq.w	sc_error		;no valid command
 
+	cmp.w	#-2,FATType(a4)
+	bne	sc_notex
+	cmp.w	#3,d2
+	beq	sc_notex		;"control" works everywhere
+	bra	sc_error		;the others know FAT only
+sc_notex:
 	subq.w	#1,d2
 	beq.s	sc_scandisk
 
@@ -15733,6 +17345,10 @@ md_init:
 	beq.s	md_delete
 
 	move.b	#$30,XL_MSDE+MSDE_Flags(a2)
+	cmp.w	#-2,FATType(a4)
+	bne	md_attr
+	move.b	#$10,XL_MSDE+MSDE_Flags(a2)
+md_attr:
 	lea	XL_MSDE(a2),a0
 	bsr	WriteMSDE
 md_end:
@@ -15825,6 +17441,8 @@ rob_copyback:
 	move.w	(a0)+,(a1)+
 	move.b	(a0)+,(a1)+		;copy new values: standard name,..
 
+	move.l	XL_MSDE+XMSDE_SizeHi(a2),-(sp)
+	move.l	XL_FilePosHi(a2),-(sp)
 	lea	XL_Key(a3),a0
 	lea	XL_Key(a2),a1
 	move.w	#XL_Sizeof-XL_Key,d0	;128 does not fit moveq
@@ -15832,6 +17450,13 @@ rob_cbloop:
 	move.l	(a0)+,(a1)+		;..position pointer, full name
 	subq.w	#4,d0
 	bgt.s	rob_cbloop
+	move.l	(sp)+,d0
+	move.l	(sp)+,d1
+	cmp.w	#-2,FATType(a4)
+	bne	rob_nohi
+	move.l	d0,XL_FilePosHi(a2)	;the file keeps its size and position
+	move.l	d1,XL_MSDE+XMSDE_SizeHi(a2)
+rob_nohi:
 
 	move.l	XL_Parent(a2),d0
 	cmp.l	XL_Parent(a3),d0

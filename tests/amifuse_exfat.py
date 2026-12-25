@@ -143,6 +143,37 @@ def case_large_file(driver):
             b.close()
 
 
+def case_seek32(driver):
+    """32-bit Seek on a file between 2 and 4 GiB reaches every position as on FAT32; from the beginning it also reaches past 2 GiB of a file over 4 GiB."""
+    size = 0xE0000000
+    marks = [(0x90000000, b"90MARK"), (0xC0000000, b"C0MARK")]
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "seek.img"
+        with ex.mkfs(image, 9 * 1024**3, "SEEK32", cluster_kib=64) as v:
+            v.add_file("mid.bin", size=size, fill=marks)
+            v.add_file("big.bin", size=BIG, fill=[(0xC0000000, b"C0MARK")])
+        b = bridge(image, driver)
+        try:
+            handle, lock = b.open_file("/mid.bin", os.O_RDONLY)
+            seek(b, handle, 0xC0000000, -1)
+            assert b.read_handle(handle, 6) == b"C0MARK"
+            seek(b, handle, 0x10000000, -1)
+            seek(b, handle, 0x80000000, 0)
+            assert b.read_handle(handle, 6) == b"90MARK"
+            seek(b, handle, -(size - 0xC0000000), 1)
+            assert b.read_handle(handle, 6) == b"C0MARK"
+            b.seek_raw(handle, 0xF0000000, -1)
+            assert b.last_reply[3] == 219, b.last_reply
+            done(b, handle, lock)
+            handle, lock = b.open_file("/big.bin", os.O_RDONLY)
+            seek(b, handle, 0xC0000000, -1)
+            assert b.read_handle(handle, 6) == b"C0MARK"
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+
+
 def case_cluster_sizes(driver):
     """Clusters of 128 KiB and 512 KiB and 4096-byte sectors mount, list and read."""
     for kib, sector in ((128, None), (512, None), (32, 4096)):
@@ -191,7 +222,334 @@ def case_far_fat(driver):
             b.close()
 
 
-CASES = [case_mount_and_read, case_free_space, case_large_file, case_cluster_sizes, case_far_fat]
+def reopen(b, path, flags=os.O_RDWR):
+    handle, lock = b.open_file(path, flags)
+    return handle, lock
+
+
+def done(b, handle, lock):
+    b.close_file(handle)
+    if lock:
+        b.free_lock(lock)
+
+
+def volume_clean(image):
+    """VolumeDirty (bit 1 of the volume flags) is clear."""
+    with open(image, "rb") as f:
+        return not f.read(512)[106] & 2
+
+
+def case_modify_existing(driver):
+    """Overwrite, append and truncate on chained and contiguous files; fsck.exfat accepts the result."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "rw.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "RWTEST") as v:
+            size = v.cluster_size * 3 + 123
+            v.add_file("CHAIN.BIN", payload(size, 11), contiguous=False)
+            v.add_file("FLAT.BIN", payload(size, 12))
+            v.add_file("CUT.BIN", payload(size, 13))
+        want = {
+            "CHAIN.BIN": bytearray(payload(size, 11)),
+            "FLAT.BIN": bytearray(payload(size, 12)),
+            "CUT.BIN": bytearray(payload(size, 13)),
+        }
+        b = bridge(image, driver)
+        try:
+            for name in ("CHAIN.BIN", "FLAT.BIN"):
+                handle, lock = reopen(b, "/" + name)
+                patch = payload(100, 21)
+                assert b.write_handle_at(handle, 5000, patch) == (100, 0)
+                want[name][5000:5100] = patch
+                extra = payload(20000, 22)
+                assert b.write_handle_at(handle, size, extra) == (20000, 0)
+                want[name] += extra
+                done(b, handle, lock)
+            handle, lock = reopen(b, "/CUT.BIN")
+            assert b.set_handle_size(handle, 5000) == 5000
+            del want["CUT.BIN"][5000:]
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        assert volume_clean(image)
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name, data in want.items():
+                assert tree[name].size == len(data), (name, tree[name].size, len(data))
+                assert v.read_file(tree[name]) == bytes(data), name
+            assert not tree["FLAT.BIN"].contiguous
+
+
+def case_rewrite_contiguous(driver):
+    """A contiguous file rewritten from empty, through MODE_NEWFILE or a cut to 0, gets a FAT chain when it grows into a free hole; fsck.exfat accepts the result."""
+    for how in ("newfile", "cut"):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "rc.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "RCTEST") as v:
+                size = v.cluster_size * 3
+                v.add_file("HOLE.BIN", payload(v.cluster_size, 31))
+                v.add_file("KEEP.BIN", payload(v.cluster_size, 32))
+                v.add_file("FLAT.BIN", payload(size, 33))
+            data = payload(size - 77, 34)
+            b = bridge(image, driver)
+            try:
+                okay(b.delete_object(0, "HOLE.BIN"))
+                if how == "newfile":
+                    handle, lock = b.open_file("/FLAT.BIN", os.O_WRONLY | os.O_TRUNC)
+                else:
+                    handle, lock = reopen(b, "/FLAT.BIN")
+                    assert b.set_handle_size(handle, 0) == 0
+                assert b.write_raw(handle, data) == len(data)
+                done(b, handle, lock)
+            finally:
+                b.shutdown_handler()
+                b.close()
+            check_tree(image, {"KEEP.BIN": payload(v.cluster_size, 32), "FLAT.BIN": data})
+
+
+def check_tree(image, want):
+    """The image holds exactly these files (path -> bytes) and directories (path -> None)."""
+    ok, report = ex.fsck(image)
+    assert ok, report
+    assert volume_clean(image)
+    with ex.ExFat(image) as v:
+        tree = v.walk()
+        assert set(tree) == set(want), sorted(set(tree) ^ set(want))
+        for path, data in want.items():
+            if data is None:
+                assert tree[path].is_dir, path
+            else:
+                assert v.read_file(tree[path]) == data, path
+                assert tree[path].size == len(data), path
+
+
+def case_create_delete(driver):
+    """Create, rename, move and delete files and directories; the dir grows and reuses free entries."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "cd.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "CDTEST") as v:
+            v.add_file("A.TXT", b"old file")
+            v.mkdir("sub")
+        want = {"A.TXT": b"old file", "sub": None}
+        longname = "A long file name for the multi entry test case.dat"
+        b = bridge(image, driver)
+        try:
+            b.put("/new.txt", b"hello" * 100)
+            want["new.txt"] = b"hello" * 100
+            b.put("/" + longname, payload(30000, 31))
+            want[longname] = payload(30000, 31)
+            b.free_lock(okay(b.create_dir(0, "NewDir")))
+            want["NewDir"] = None
+            b.put("/NewDir/inner.bin", payload(70000, 32))
+            want["NewDir/inner.bin"] = payload(70000, 32)
+            okay(
+                b.rename_object(0, "new.txt", 0, "renamed name that is longer than the old one.txt")
+            )
+            want["renamed name that is longer than the old one.txt"] = want.pop("new.txt")
+            okay(b.rename_object(0, "A.TXT", 0, "NewDir/moved.txt"))
+            want["NewDir/moved.txt"] = want.pop("A.TXT")
+            okay(b.delete_object(0, "sub"))
+            del want["sub"]
+            b.free_lock(okay(b.create_dir(0, "many")))
+            want["many"] = None
+            for i in range(200):
+                b.put(f"/many/file{i:03}.txt", f"n{i}".encode())
+                want[f"many/file{i:03}.txt"] = f"n{i}".encode()
+            for i in range(0, 200, 2):
+                okay(b.delete_object(0, f"many/file{i:03}.txt"))
+                del want[f"many/file{i:03}.txt"]
+            for i in range(50):
+                b.put(f"/many/again-{i:03}-with-a-longer-name.txt", f"a{i}".encode())
+                want[f"many/again-{i:03}-with-a-longer-name.txt"] = f"a{i}".encode()
+            okay(b.delete_object(0, longname))
+            del want[longname]
+            assert b.delete_object(0, "NewDir") == (0, 216)  # not empty
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def okay(result):
+    assert result[0] != 0, result
+    return result[0]
+
+
+def case_write_across_4gib(driver):
+    """Appending to files near 4 GiB crosses the boundary: chained and contiguous."""
+    start = 4 * 1024**3 - 100000
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "w4g.img"
+        with ex.mkfs(image, 9 * 1024**3, "W4G", cluster_kib=64) as v:
+            v.add_file("chain.bin", size=start, contiguous=False, spread=1)
+            v.add_file("flat.bin", size=start)
+        extra = payload(200000, 41)
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            for name in ("chain.bin", "flat.bin"):
+                handle, lock = reopen(b, "/" + name)
+                seek(b, handle, 0, 1)  # end of file
+                assert b.write_raw(handle, extra) == len(extra), name
+                done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            for name in ("chain.bin", "flat.bin"):
+                assert tree[name].size == start + len(extra), (name, tree[name].size)
+                assert v.read_file(tree[name], start, len(extra)) == extra, name
+
+
+def packet64(b, kind, handle, high=0, low=0, mode=0):
+    """Send an OS4 64-bit packet (8001-8004) and decode the answer."""
+    launcher = b.launcher
+    small, launcher._pkt_size = launcher._pkt_size, 64
+    pkt, _ = launcher.send_packet(b.state, kind, [])
+    launcher._pkt_size = small
+    xfh = b.mem.r32(handle + 36) if handle else 0xDEAD
+    for offset, value in ((32, xfh), (40, high), (44, low), (48, mode)):
+        b.mem.w32(pkt + offset, value)
+    b._run_until_replies()
+    r32 = b.mem.r32
+    return {
+        "res0": r32(pkt + 12),
+        "res2": r32(pkt + 16),
+        "res1": r32(pkt + 24) << 32 | r32(pkt + 28),
+    }
+
+
+TRUE64, FALSE64, MINUS1 = 0xFFFFFFFFFFFFFFFF, 0, 0xFFFFFFFFFFFFFFFF
+
+
+def case_packets64(driver):
+    """The 64-bit packets seek, query and resize a file larger than 4 GiB."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "p64.img"
+        with ex.mkfs(image, 9 * 1024**3, "P64", cluster_kib=64) as v:
+            v.add_file("big.bin", size=BIG, fill=MARKS)
+        b = bridge(image, driver)
+        run = b._run_until_replies
+        b._run_until_replies = lambda *args, **kw: run(
+            *args, **{"max_iters": 2000, "cycles": 2_000_000, **kw}
+        )
+        try:
+            handle, lock = reopen(b, "/big.bin")
+            r = packet64(b, 8004, handle)
+            assert r == {"res0": 0xFFFFFFFD, "res2": 0, "res1": BIG}, r
+            r = packet64(b, 8001, handle, 1, 0, 0xFFFFFFFF)  # to 2^32 from the beginning
+            assert r["res1"] == TRUE64 and r["res2"] == 0, r
+            assert packet64(b, 8002, handle)["res1"] == 2**32
+            assert b.read_handle(handle, 100) == bytes(range(100, 200))
+            assert packet64(b, 8002, handle)["res1"] == 2**32 + 100
+            r = packet64(
+                b, 8001, handle, 0xFFFFFFFF, (2**32 - 40) & 0xFFFFFFFF, 1
+            )  # 40 before the end
+            assert r["res1"] == TRUE64, r
+            assert b.read_handle(handle, 100) == MARKS[3][1]
+            r = packet64(b, 8001, handle, 2, 0, 0xFFFFFFFF)  # behind the end
+            assert (r["res1"], r["res2"]) == (FALSE64, 219), r
+            assert packet64(b, 8002, 0)["res2"] == 211
+            r = packet64(b, 8003, handle, 1, 50, 0xFFFFFFFF)  # cut to 2^32 + 50
+            assert r["res1"] == TRUE64, r
+            assert packet64(b, 8004, handle)["res1"] == 2**32 + 50
+            r = packet64(b, 8003, handle, 1, 200000, 0xFFFFFFFF)  # grow again
+            assert r["res1"] == TRUE64, r
+            assert packet64(b, 8004, handle)["res1"] == 2**32 + 200000
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            entry = v.walk()["big.bin"]
+            assert entry.size == 2**32 + 200000, entry.size
+            assert v.read_file(entry, 0, 35) == MARKS[0][1]
+            assert v.read_file(entry, 2**32 - 100, 200)[:100] == MARKS[1][1][:100]
+
+
+def case_relabel(driver):
+    """Relabeling replaces the volume label entry; the boot sector stays untouched."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "rl.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "OLDNAME") as v:
+            v.add_file("A.TXT", b"x")
+        with open(image, "rb") as f:
+            boot = f.read(512)
+        b = bridge(image, driver)
+        try:
+            for name in ("NEWLABEL", "SHORT"):
+                _, bname = b._alloc_bstr(name)
+                b.launcher.send_packet(b.state, 9, [bname])
+                reply = b._run_until_replies()[-1]
+                assert reply[2] != 0, (name, reply)
+            assert b.volume_name() in ("SHORT", "NEWLABEL", "OLDNAME"), b.volume_name()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with open(image, "rb") as f:
+            after = f.read(512)
+        assert (
+            after[:106] == boot[:106]
+            and after[108:112] == boot[108:112]
+            and after[113:] == boot[113:]
+        ), "boot sector changed"
+        assert after[112] == 0xFF, after[112]  # PercentInUse: not maintained
+        with ex.ExFat(image) as v:
+            assert v.label == "SHORT", v.label
+            assert "A.TXT" in v.walk()
+
+
+def case_unlabelled(driver):
+    """A volume formatted without a label mounts under the serial-number name and can be labelled."""
+    import re
+
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "nl.img"
+        with ex.mkfs(image, 64 * 1024 * 1024) as v:
+            v.add_file("A.TXT", b"x")
+        b = bridge(image, driver)
+        try:
+            assert re.fullmatch("[0-9A-F]{4}-[0-9A-F]{4}", b.volume_name()), repr(b.volume_name())
+            _, bname = b._alloc_bstr("NAMED")
+            b.launcher.send_packet(b.state, 9, [bname])
+            reply = b._run_until_replies()[-1]
+            assert reply[2] != 0, reply
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            assert v.label == "NAMED", v.label
+
+
+CASES = [
+    case_mount_and_read,
+    case_free_space,
+    case_large_file,
+    case_seek32,
+    case_cluster_sizes,
+    case_far_fat,
+    case_modify_existing,
+    case_rewrite_contiguous,
+    case_create_delete,
+    case_write_across_4gib,
+    case_packets64,
+    case_relabel,
+    case_unlabelled,
+]
 
 
 def main():
