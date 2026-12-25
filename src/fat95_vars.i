@@ -233,6 +233,7 @@ VarsSizeof		rs.b	0
 ;@show bytes	Partition	size = TotalBlocks*BlockSize
 ;@show bytes	Partition	cluster size = ClusterSize
 ;@show yesno	Partition	mounted by another handler = PartClaimed
+;@show bytes	Partition	allocation bitmap = ExBitmapLen
 ;@show text	Volume		name = LastVolName
 ;@show hex	Volume		serial number = SerialNum
 ;@show id	Volume		disk type = DiskType
@@ -247,6 +248,7 @@ VarsSizeof		rs.b	0
 ;@show yesno	Names		[unicode] table = CodePage
 ;@show yesno	Names		[oem] table = OemPage
 ;@show text	Names		escape character = EscChar
+;@show yesno	Names		volume up-case table = ExUpper
 ;@show doserr	Errors		last DOS error = ErrorNum
 ;@show ioerr	Errors		last read = LastReadError
 ;@show dec	Errors		last block read = LastReadBlock
