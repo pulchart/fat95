@@ -2739,25 +2739,10 @@ o2r_error:
 ; d0 -> struct XLock *xl or 0;
 
 Ok2Write:
-	lsl.l	#2,d0			;&FileLock..
-	bne.s	o2w_lock		;..valid
+	bsr	Ok2Read
+	tst.l	d0
+	beq.s	o2r_end
 
-	move.l	RootXLock(a4),d0
-	bne.s	o2w_end			;no Lock -> current disk
-
-	move.l	DiskType(a4),d1
-	addq.l	#-ID_NONE,d1
-	beq.s	o2r_nodisk
-	bra.s	o2r_nodos
-o2w_lock:
-	move.l	d0,a0
-	move.l	FL_Volume(a0),d0
-	lsl.l	#2,d0
-	cmp.l	VolumeNode(a4),d0
-	bne.s	o2r_notmounted
-
-	move.l	FL_Key(a0),d0
-o2w_end:
 	bsr	CheckMedia
 	bne.w	o2r_notmounted
 	tst.w	WriteFault(a4)
