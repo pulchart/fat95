@@ -1,6 +1,30 @@
-## 20261218
+## 20261229
 
 <!-- COMPONENTS:BEGIN -->
+_Components in this release_:
+
+- `fat95 5.3 (29.12.2026)` _(new)_
+- `install95 4.0 (27.11.2026)`
+- `dd 2.7 (03.10.2026)`
+- `debug95 3.20 (27.11.2026)`
+- `SetFileSize 1.1 (25.01.2026)`
+- `boot95 3.19 (25.01.2026)`
+- `lsfsres 1.3 (03.10.2026)`
+- `ptable.library 3.0 (27.11.2026)`
+- `lsptres 1.3 (15.11.2026)`
+<!-- COMPONENTS:END -->
+
+#### fat95 5.3
+- Fixed a crash when a file whose name on the disk is longer than 104 characters was overwritten.
+- Fixed a crash or an empty directory when a long name left behind by a deleted file was taken for the name of the disk.
+- Fixed a case where one program made a file longer while another had it open too, and the other program's next write could look successful, but the data never reached the file.
+- Fixed an issue where deleting or renaming a file with a name over 104 characters could hit a different file with a similar name. fat95 now refuses such a name and leaves your files alone.
+- Fixed the case where an older fat95 in the hard disk's RDB was not replaced by a newer one from ROM, LoadModule or a mountlist with `ForceLoad = 1`. Drives mounted afterwards now use the newer version, with `ForceLoad = 1` those of the same DosType.
+- Added record locking, a new feature. Programs that share a file can lock the part they work with (`LockRecord()`).
+- Opening, creating, renaming and deleting files is faster in directories with many long names.
+
+## 20261218
+
 _Components in this release_:
 
 - `fat95 5.2 (18.12.2026)` _(new)_
@@ -12,7 +36,6 @@ _Components in this release_:
 - `lsfsres 1.3 (03.10.2026)`
 - `ptable.library 3.0 (27.11.2026)`
 - `lsptres 1.3 (15.11.2026)`
-<!-- COMPONENTS:END -->
 
 #### fat95 5.2
 This release brings the following improvements, contributed by Willem Drijver (@WDrijver). Thanks!
