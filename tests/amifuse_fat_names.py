@@ -603,10 +603,43 @@ def case_off(driver, bits):
         check_disk(image, names)
 
 
+def case_overwrite(driver, bits):
+    """Overwriting a file keeps its long name on the disk: one with more than 104 characters or with escapes past 104 bytes, both shown with the 8.3 name, and one shown with _ under Control -n."""
+    names = {"l" * 120 + ".one": b"long", "\u0416" * 40 + ".two": b"wide"}
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "over.img"
+        make_image(image, bits, {**names, "\u0416-three.txt": b"off"})
+        for control in ("n%", "-n"):
+            b = RawFatBridge(image, driver, control=control)
+            try:
+                for name in names if control == "n%" else ["\u0416-three.txt"]:
+                    shown = [
+                        e["name"]
+                        for e in b.list_dir_path("/")
+                        if e["name"].lower().endswith(name[-4:])
+                    ]
+                    assert len(shown) == 1, shown
+                    b.put("/" + shown[0], b"new " + name[-3:].encode())
+                    names[name] = b"new " + name[-3:].encode()
+                b.flush_volume()
+            finally:
+                b.shutdown_handler()
+                b.close()
+        check_disk(image, names)
+
+
 CASES = [
     (case, bits)
     for bits in (12, 16, 32)
-    for case in (case_names, case_work, case_long_name, case_percent, case_default, case_off)
+    for case in (
+        case_names,
+        case_work,
+        case_long_name,
+        case_percent,
+        case_default,
+        case_off,
+        case_overwrite,
+    )
 ]
 
 
@@ -620,7 +653,7 @@ def main():
             print(f"{case.__name__} FAT{bits}: ok")
         CARET["on"] = True
         for case, bits in CASES:
-            if case not in (case_default, case_off):
+            if case not in (case_default, case_off, case_overwrite):
                 case(args.driver, bits)
                 print(f"{case.__name__} FAT{bits} with ^: ok")
 

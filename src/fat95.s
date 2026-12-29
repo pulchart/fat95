@@ -8860,6 +8860,9 @@ WriteXMSDE:
 	cmp.b	#MSDEB_DELETED,(a3)
 	beq.s	wxms_block		;no name needed
 
+	tst.b	XMSDE_FullName(a3)
+	beq.s	wxms_standard		;not shown: leave it on disk
+
 	moveq.l	#0,d0
 	move.b	XMSDE_ExtNum(a3),d0
 	mulu.w	#13,d0			;units in all entries
@@ -10621,7 +10624,8 @@ spr_error:
 
 ;--- set datestamps ----------------------------------------
 ; <- struct XLock *xl, LONG mode;
-; mode: 0 = read, 1 = write, 2 = Init
+; mode: 0 = read, 1 = write, 2 = Init of a new entry, 3 = Init keeping the
+; long name on disk
 
 TouchXLock:
 	link.w	a5,#-DS_Sizeof
@@ -10653,8 +10657,8 @@ txl_write:
 	move.l	d0,MSDE_Time(a0)
 txl_update:
 	move.w	d0,MSDE_ADate(a0)
-	tst.l	d2
-	bgt.s	txl_all
+	subq.l	#1,d2
+	beq.s	txl_all
 
 	bsr	WriteMSDE		;write standard entry only
 txl_end:
@@ -10677,7 +10681,7 @@ txl_read:
 txl_all:
 	clr.l	-(sp)
 	move.l	a0,-(sp)
-	bsr	WriteXMSDE		;keep long Name
+	bsr	WriteXMSDE		;with the long name
 	addq.l	#8,sp
 	bra.s	txl_end
 
@@ -11828,7 +11832,7 @@ of_freeold:
 
 	move.l	d2,a0
 	move.b	#$20,XL_MSDE+MSDE_Flags(a0)
-	pea	2.w			;set 3 times
+	pea	3.w			;set 3 times, keep the name
 	move.l	a0,-(sp)
 	bsr	TouchXLock
 	addq.l	#8,sp
