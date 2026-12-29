@@ -13618,6 +13618,18 @@ SD_LOSTCLUSTERS	= -76
 SD_TITLE	= -76-120
 SD_STRINGBUF	= -76-320
 
+; d0, a3 -> &128 KBytes of zeros or 0
+
+se_buffer:
+	moveq.l	#2,d0
+	swap	d0
+	moveq.l	#MEMF_CLEAR>>16,d1
+	swap	d1
+	or.l	BufMemType(a4),d1
+	CALLEXEC AllocMem
+	move.l	d0,a3
+	rts
+
 ;--- zero out unused Cluster -------------------------------
 
 SecurityErase:
@@ -13657,13 +13669,7 @@ se_1:
 	bne.s	se_swath
 
 	moveq.l	#0,d6			;..or not
-	moveq.l	#2,d0
-	swap	d0
-	moveq.l	#MEMF_CLEAR>>16,d1
-	swap	d1
-	or.l	BufMemType(a4),d1
-	CALLEXEC AllocMem
-	move.l	d0,a3			;&zero buffer
+	bsr	se_buffer
 	tst.l	d0
 	beq.w	se_stop
 se_swath:
@@ -13724,13 +13730,7 @@ se_flush:
 	cmp.l	d0,d5
 	beq.s	se_swath
 
-	moveq.l	#2,d0
-	swap	d0
-	moveq.l	#MEMF_CLEAR>>16,d1
-	swap	d1
-	or.l	BufMemType(a4),d1
-	CALLEXEC AllocMem
-	move.l	d0,a3
+	bsr	se_buffer
 	tst.l	d0
 	beq.s	se_stop			;no zero buffer
 se_write:
