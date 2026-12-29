@@ -3565,6 +3565,8 @@ sps_exit:
 	rts
 
 ;--- register with filesystem.resource ---------------------
+; An entry of an older fat95 version is pointed at this code, its old
+; segment stays loaded for the volumes that still use it.
 ; d0 <- DosType
 ; a6 <- ExecBase
 ; d0 -> SegList or 0
@@ -3588,6 +3590,13 @@ rfs_search:
 	cmp.l	FSE_DosType(a3),d3
 	bne.s	rfs_search
 
+	cmp.l	#FILE_VERSION<<16+FILE_REVISION,FSE_Version(a3)
+	bcc.s	rfs_have		;same version or newer: keep its code
+
+	bsr	rfs_fill
+	lea	IDStr+6(pc),a1
+	move.l	a1,LN_Name(a3)
+rfs_have:
 	jsr	Permit(a6)
 	tst.l	LN_Name(a3)
 	bne.s	rfs_ok
@@ -3611,9 +3620,19 @@ rfs_new:
 
 	move.l	d0,a3			;new &FileSystemEntry
 	move.l	d3,FSE_DosType(a3)
+	bsr	rfs_fill
+	jsr	Forbid(a6)
+	lea	FSR_List(a2),a0
+	move.l	a3,a1
+	bsr	MyAddHead
+	jsr	Permit(a6)
+	bra.s	rfs_name
+
+; version, flags, stack and this code into the entry at a3
+rfs_fill:
 	move.l	#FILE_VERSION<<16+FILE_REVISION,FSE_Version(a3)
-	move.w	#$0190,FSE_PatchFlags+2(a3)
-	move.w	#4096,FSE_StackSize+2(a3)
+	move.l	#$0190,FSE_PatchFlags(a3)
+	move.l	#4096,FSE_StackSize(a3)
 	lea	Start(pc),a0
 	move.l	a0,d0
 	subq.l	#4,d0
@@ -3621,12 +3640,7 @@ rfs_new:
 	move.l	d0,FSE_SegList(a3)
 	moveq.l	#-1,d0
 	move.l	d0,FSE_GlobVec(a3)
-	jsr	Forbid(a6)
-	lea	FSR_List(a2),a0
-	move.l	a3,a1
-	bsr	MyAddHead
-	jsr	Permit(a6)
-	bra.s	rfs_name
+	rts
 
 ;--- invert unicode tables ---------------------------------
 
