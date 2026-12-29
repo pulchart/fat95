@@ -196,6 +196,7 @@ DirtyCycle		rs.w	1
 DirtyIO			rs.w	1
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
+WantedName		rs.l	1		;name component ReadWanted looks for, or 0
 WantedStart		rs.l	1		;name component the units below belong to, or 0
 WantedCount		rs.w	1		;its UTF-16 units
 WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate

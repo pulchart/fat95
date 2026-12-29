@@ -7903,6 +7903,11 @@ lob_scandir:
 	beq.w	lob_found		;hit
 
 	clr.l	WantedStart(a4)		;units of an earlier name
+	move.l	a0,WantedName(a4)
+	tst.b	EscChar(a4)
+	bne.s	lob_wanted
+	clr.l	WantedName(a4)		;Control -n: a _ can be any character
+lob_wanted:
 	sf	LOB_ESC(a5)
 lob_sesc:
 	move.b	(a0)+,d0
@@ -7940,14 +7945,14 @@ lob_sd1:
 	clr.w	LOB_TO+4(a5)
 
 lob_readentry:
-	move.l	LOB_FROM(a5),d2
-	move.w	LOB_FROM+4(a5),d3
 	move.l	a2,-(sp)
 	pea	LOB_FROM(a5)
-	bsr	ReadXMSDE
+	bsr	ReadWanted
+lob_entry:
 	addq.w	#8,sp
 	tst.w	d0
 	beq.w	lob_ready		;read error
+	bmi	lob_other
 
 	move.b	(a2),d0
 	beq.w	lob_done		;end of dir
@@ -7957,7 +7962,14 @@ lob_readentry:
 
 	tst.l	d4			;in write mode do densify..
 	bmi.s	lob_check
-
+lob_densify:
+	move.l	XMSDE_ExtKey(a2),d2	;where the entry starts
+	move.w	XMSDE_ExtOffset(a2),d3
+	tst.l	d2
+	bne.s	lob_start
+	move.l	XMSDE_Key(a2),d2
+	move.w	XMSDE_Offset(a2),d3
+lob_start:
 	cmp.l	LOB_TO(a5),d2
 	bne.s	lob_move
 
@@ -8039,10 +8051,10 @@ lob_oldstyle:
 lob_cstd:
 	cmpm.b	(a1)+,(a0)+
 	dbne	d0,lob_cstd
-	bne.s	lob_nomatch		;wrong short name
+	bne	lob_nomatch		;wrong short name
 
 	tst.b	d2
-	bne.s	lob_double
+	bne	lob_double
 lob_chit:
 	moveq.l	#$ffffff80,d0
 	or.l	d4,d0			;no special modes here
@@ -8075,6 +8087,26 @@ lob_chdir:
 	move.l	d3,LOB_DIRXL(a5)	;continue in this Object
 	move.l	LOB_NAMENEXT(a5),LOB_NAME(a5)
 	bra.w	lob_scandir
+
+;	another long name, left out: only the short name counts
+lob_other:
+	move.l	a2,a0			;MSDE_Name
+	lea	LOB_NAMEBUF(a5),a1
+	moveq.l	#10,d0			;8 + 3 chars
+lob_ostd:
+	cmpm.b	(a1)+,(a0)+
+	dbne	d0,lob_ostd
+	beq.s	lob_reread
+	tst.l	d4
+	bpl	lob_densify
+	bra.s	lob_nomatch
+lob_reread:
+	move.l	XMSDE_ExtKey(a2),LOB_FROM(a5)
+	move.w	XMSDE_ExtOffset(a2),LOB_FROM+4(a5)
+	move.l	a2,-(sp)
+	pea	LOB_FROM(a5)
+	bsr	ReadXMSDE		;with the long name
+	bra	lob_entry
 
 lob_double:
 	bclr	#28,d4			;"short name in use"
@@ -8965,6 +8997,66 @@ glu_run:
 	dbf	d1,glu_run
 	rts
 
+; a2 <- extended entry, d0 <- 2 * the index of its first unit;
+; Z -> its part of the name differs from WantedName. Registers kept.
+
+LfnDiffers:
+	movem.l	d0-d3/a0-a1/a6,-(sp)
+	move.l	WantedName(a4),a6
+	cmp.l	WantedStart(a4),a6
+	beq.s	lfd_units
+	bsr	ExWantedUnits
+lfd_units:
+	lea	WantedUp(a4),a1
+	add.w	d0,a1
+	lsr.w	#1,d0
+	move.w	WantedCount(a4),d2
+	sub.w	d0,d2			;wanted units from here on
+	bmi.s	lfd_same		;behind the end of the name
+	lea	1(a2),a0
+	moveq.l	#13,d3
+lfd_loop:
+	ReadLE_W 0,a0,d0
+	addq.l	#2,a0
+	subq.w	#1,d2
+	bmi.s	lfd_last
+	move.w	(a1)+,d1
+	cmp.w	d1,d0
+	beq.s	lfd_next
+	tst.w	d0
+	beq.s	lfd_end			;shorter
+	bsr	UpperUnit
+	cmp.w	d1,d0
+	bne.s	lfd_differ
+lfd_next:
+	subq.w	#1,d3
+	beq.s	lfd_full
+	cmp.w	#13-5,d3
+	bne.s	lfd_gap
+	addq.l	#14-11,a0
+lfd_gap:
+	cmp.w	#2,d3
+	bne.s	lfd_loop
+	addq.l	#28-26,a0
+	bra.s	lfd_loop
+lfd_full:
+	btst	#6,(a2)
+	beq.s	lfd_same
+	tst.w	d2
+	beq.s	lfd_same
+	bra.s	lfd_differ		;the last part, but more is wanted
+lfd_last:
+	tst.w	d0
+	bne.s	lfd_differ		;longer
+lfd_same:
+	moveq.l	#1,d0
+	bra.s	lfd_end
+lfd_differ:
+	moveq.l	#0,d0
+lfd_end:
+	movem.l	(sp)+,d0-d3/a0-a1/a6
+	rts
+
 ; a0 <- 13 units of a name portion (host order), a2 <- entry
 
 PutLfnUnits:
@@ -9022,12 +9114,26 @@ fl_end:
 ;--- read (extended) dir entry -----------------------------
 ; <- struct DiskKey *location, struct ExtMSDirEntry *target;
 ; -> BOOL ok;
+; ReadWanted is for the search of WantedName. It passes over deleted
+; entries and returns -1 for an entry with another long name, which it
+; leaves out.
 
 RXU_BUF		= -8*13*2
+
+ReadWanted:
+	link.w	a5,#RXU_BUF
+	movem.l	d2-d5/a2-a3,-(sp)
+	moveq.l	#1,d5			;compare the name
+	tst.l	WantedName(a4)
+	bne.s	rxms_start
+	moveq.l	#0,d5
+	bra.s	rxms_start
 
 ReadXMSDE:
 	link.w	a5,#RXU_BUF
 	movem.l	d2-d5/a2-a3,-(sp)
+	moveq.l	#0,d5			;read every name
+rxms_start:
 	move.l	12(a5),a3		;&target
 	move.l	8(a5),a0		;&DiskKey
 	move.l	(a0)+,d2
@@ -9050,7 +9156,7 @@ rxms_next:
 	beq	rxms_normal		;an unused,..
 
 	cmp.b	#MSDEB_DELETED,d0
-	beq	rxms_normal		;..deleted or..
+	beq	rxms_deleted		;..deleted or..
 
 	moveq.l	#$3f,d1
 	and.b	MSDE_Flags(a2),d1
@@ -9089,6 +9195,15 @@ rxms_xread:
 	cmp.b	#(XMSDE_Sizeof-XMSDE_FullName)/13,d0
 	bcc.s	rxms_xnext		;Name too long for struct ExtMSDirEntry
 
+	tst.b	d5
+	beq.s	rxms_xunits
+	bmi.s	rxms_xnext		;another name
+	mulu.w	#13*2,d0
+	bsr	LfnDiffers
+	bne.s	rxms_xnext
+	moveq.l	#-1,d5
+	bra.s	rxms_xnext
+rxms_xunits:
 	mulu.w	#13*2,d0
 	lea	RXU_BUF(a5),a1
 	add.l	d0,a1			;&target unit portion
@@ -9099,6 +9214,23 @@ rxms_xnext:
 	tst.w	d3
 	bne.w	rxms_next		;on in same..
 	bra.w	rxms_loop		;..or next Block
+
+rxms_deleted:
+	tst.b	d5
+	beq.s	rxms_normal
+	tst.w	d4
+	bpl.s	rxms_normal		;ends a faulty extended sequence
+	add.w	#MSDE_Sizeof,a2
+	bsr	NextMSDE
+	move.l	8(a5),a0		;&DiskKey
+	move.l	d2,(a0)+
+	move.w	d3,(a0)			;the entry starts here or later
+	tst.w	d3
+	bne.w	rxms_next
+	tst.l	d2
+	bne.w	rxms_loop
+	move.b	#MSDEB_DELETED,(a3)	;the last one of the dir
+	bra.s	rxms_done
 
 ;- - a standard entry  - - - - - - - - - - - - - - - - - - -
 
@@ -9128,9 +9260,13 @@ rxms_delete:
 	move.b	#MSDEB_DELETED,(a3)	;..deleted
 	bra.s	rxms_ok
 rxms_named:
+	tst.b	d5
+	bmi.s	rxms_other
+	bne.s	rxms_full		;may be the one: read it in full
 	bsr	rxms_conv
 rxms_ok:
 	bsr	NextMSDE
+rxms_done:
 	moveq.l	#1,d0			;"OK"
 
 rxms_end:
@@ -9143,6 +9279,18 @@ rxms_end:
 
 rxms_error:
 	moveq.l	#0,d0
+	bra.s	rxms_end
+
+rxms_full:
+	move.l	8(a5),a0		;&DiskKey
+	move.l	XMSDE_ExtKey(a3),(a0)+
+	move.w	XMSDE_ExtOffset(a3),(a0)
+	moveq.l	#0,d5
+	bra.w	rxms_start
+
+rxms_other:
+	bsr	NextMSDE
+	moveq.l	#-1,d0			;"OK, another name"
 	bra.s	rxms_end
 
 ;- - the long name from the units of all extended entries - -
