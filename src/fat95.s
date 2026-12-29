@@ -4187,6 +4187,19 @@ c2b_root:
 	move.l	RootStartBlock(a4),d0	;Cluster 0 = root dir
 	bra.s	c2b_end
 
+;--- first cluster of an object ----------------------------
+; a0 <- struct XLock *; d0 -> Cluster #, the high word only on FAT32
+
+FirstCluster:
+	moveq.l	#0,d0
+	tst.w	FATType(a4)
+	bpl.s	fcs_low
+	move.w	XL_MSDE+MSDE_1H(a0),d0
+	swap	d0
+fcs_low:
+	move.w	XL_MSDE+MSDE_1L(a0),d0
+	rts
+
 ;--- Block # -> Cluster # ----------------------------------
 ; d0 <- Block #;
 ; d1 -> Cluster #;
@@ -7991,14 +8004,7 @@ lob_sd1:
 	and.b	XL_MSDE+MSDE_Flags(a0),d0
 	beq.w	lob_wrongtype		;file instead of dir??
 
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	lob_sd2
-
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-lob_sd2:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	bsr	Cluster2Block
 	move.l	d0,LOB_DIRBLOCK(a5)	;start of dir
 	move.l	d0,LOB_FROM(a5)
@@ -10022,14 +10028,7 @@ ExtendDir:
 	tst.l	XL_Parent(a0)
 	beq.s	xtd_2			;special case: FAT32 root dir
 
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	xtd_1
-
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-xtd_1:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 xtd_2:
 	move.l	d0,EXD_CLUSTER(a5)	;Start cluster #
 	bsr	ExtendChain
@@ -10230,14 +10229,7 @@ exn_1:
 	beq.s	exn_nodir		;not a dir
 
 	move.w	#1,FIB_Private(a2)	;clear Start flag
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	exn_2
-
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-exn_2:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	bsr	Cluster2Block
 	move.l	d0,EXN_DISKKEY(a5)	;Disk Block # of dir
 	clr.w	EXN_DISKKEY+4(a5)	;begin at 1. entry
@@ -10429,14 +10421,7 @@ ExamineAll:
 	clr.l	EAC_LastKey(a1)
 	bra.s	exa_start
 exa_new:
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	exa_1
-
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-exa_1:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	bsr	Cluster2Block
 	moveq.l	#0,d1			;begin at 1. entry
 exa_start:
@@ -11928,14 +11913,7 @@ of_isfile:
 	beq.s	of_nomem
 
 	move.l	d2,a0
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	of_1
-
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-of_1:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	move.l	d3,a1
 	move.l	d2,XFH_XLock(a1)
 	move.l	d0,XFH_Cluster(a1)
@@ -12250,12 +12228,7 @@ fcl_walk:
 	move.w	BlockShift(a4),d3
 	add.w	ClusterShift(a4),d3
 	lsr.l	d3,d2			;clusters to skip
-	tst.w	FATType(a4)
-	bpl.s	fcl_low
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-fcl_low:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	bra.s	fcl_test
 fcl_loop:
 	bsr	NextCluster
@@ -12958,13 +12931,7 @@ wtf_r1:
 ;	-1 (disk full), so it can't be used as the current-position cluster.
 ;	Walk the FAT from MSDE_1L to find the cluster that holds WTF_POS.
 wtf_rwalk:
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	wtf_rw_lo
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-wtf_rw_lo:
-	move.w	XL_MSDE+MSDE_1L(a0),d0
+	bsr	FirstCluster
 	move.w	BlockShift(a4),d3
 	add.w	ClusterShift(a4),d3
 	lsr.l	d3,d1			;d1 = cluster index of WTF_POS
@@ -13081,14 +13048,8 @@ sfs_c1:
 ;- - cut off clusters - - - - - - - - - - - - - - - - - - -
 
 sfs_cut:
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	sfs_u1
-
-	move.w	XL_MSDE+MSDE_1H(a3),d0
-	swap	d0
-sfs_u1:
-	move.w	XL_MSDE+MSDE_1L(a3),d0
+	move.l	a3,a0
+	bsr	FirstCluster
 	move.l	d4,d2
 	add.l	d3,d2			;# remaining Clusters
 	bne.s	sfs_unext
@@ -13302,14 +13263,8 @@ FreeObj:
 	btst	#0,d1
 	bne.w	fo_readonly		;read only
 
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	fo_1
-
-	move.w	XL_MSDE+MSDE_1H(a2),d0
-	swap	d0
-fo_1:
-	move.w	XL_MSDE+MSDE_1L(a2),d0
+	move.l	a2,a0
+	bsr	FirstCluster
 	move.l	d0,d4
 	ble.s	fo_reset		;no Cluster chain
 
@@ -13540,14 +13495,8 @@ sc_transform:
 	beq.s	sc_closexlock		;already is a file
 
 	moveq.l	#0,d2
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	sc_2f1
-
-	move.w	XL_MSDE+MSDE_1H(a2),d0
-	swap	d0
-sc_2f1:
-	move.w	XL_MSDE+MSDE_1L(a2),d0
+	move.l	a2,a0
+	bsr	FirstCluster
 	tst.l	d0
 	ble.s	sc_2f2
 
@@ -14881,14 +14830,8 @@ rob_cbloop:
 	btst	#4,XL_MSDE+MSDE_Flags(a2)
 	beq.s	rob_write		;move file
 
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	rob_1
-
-	move.w	XL_MSDE+MSDE_1H(a2),d0
-	swap	d0
-rob_1:
-	move.w	XL_MSDE+MSDE_1L(a2),d0
+	move.l	a2,a0
+	bsr	FirstCluster
 	bsr	Cluster2Block
 	bsr	ReadDirBlock		;in 1st block of..
 	move.l	d0,d2			;..dir to be moved..
