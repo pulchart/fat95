@@ -2580,6 +2580,7 @@ od_stdok:
 	addq.l	#4,sp
 
 od_found:
+	clr.w	XMSDE_FNLength(a2)	;a label is no long name
 	move.l	a2,a0
 	lea	OD_NAMEBUF(a5),a1
 	bsr	GetBName		;Name,..
@@ -9170,7 +9171,7 @@ rxms_next:
 	beq.s	rxms_xcont		;continued extension
 
 	tst.w	d4
-	bpl	rxms_normal		;2 start entries??
+	bpl	rxms_faulty		;2 start entries??
 
 	moveq.l	#$1f,d4
 	and.b	d0,d4
@@ -9182,15 +9183,15 @@ rxms_next:
 rxms_xcont:
 	subq.w	#1,d4
 	cmp.b	d0,d4
-	bne	rxms_normal		;wrong continuation index
+	bne	rxms_faulty		;wrong continuation index
 
 	move.b	MSDE_CheckSum(a2),d0
 	cmp.b	XMSDE_FNCheck(a3),d0
-	bne	rxms_normal		;wrong continuation checksum
+	bne	rxms_faulty		;wrong continuation checksum
 rxms_xread:
 	move.w	d4,d0
 	subq.w	#1,d0
-	bmi	rxms_normal		;invalid index
+	bmi	rxms_faulty		;invalid index
 
 	cmp.b	#(XMSDE_Sizeof-XMSDE_FullName)/13,d0
 	bcc.s	rxms_xnext		;Name too long for struct ExtMSDirEntry
@@ -9234,6 +9235,8 @@ rxms_deleted:
 
 ;- - a standard entry  - - - - - - - - - - - - - - - - - - -
 
+rxms_faulty:
+	moveq.l	#0,d4			;an extended entry is no standard entry
 rxms_normal:
 	move.l	d2,XMSDE_Key(a3)
 	move.w	d3,XMSDE_Offset(a3)
