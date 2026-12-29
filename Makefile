@@ -175,6 +175,12 @@ VASMFLAGS = -Fhunkexe -nosym $(DEFINITIONS)
 # HUNK_RELOC32 but not HUNK_RELOC32SHORT. -opt-allbra shortens sized branches too.
 HANDLERFLAGS = -kick1hunks -opt-allbra
 
+# LockRecord() and UnLockRecord(). RECORDLOCKING=0 leaves them out.
+RECORDLOCKING ?= 1
+ifeq ($(RECORDLOCKING),1)
+HANDLERFLAGS += -DRECORDLOCKING=1
+endif
+
 # CPU tier flags
 # -D__68020__=1 enables the 020+ inline math paths (mulu.l / divul.l /
 # bfffo) inside src/fat95.s via the UMUL32 / UDIVMOD32 / LOG2 macros.
@@ -296,14 +302,14 @@ LHA = lha
 # Default target: build both CPU tiers + all tools
 all: version-readme $(DRIVER_TARGETS) $(TARGET_INSTALL95) $(TARGET_DD) $(TARGET_DEBUG95) $(TARGET_SETFILESIZE) $(TARGET_BOOT95) $(TARGET_LSFSRES)
 
-# Every version and date (CI_SUFFIX too), rewritten only when one changes,
-# so whatever carries a version rebuilds
+# Every version and date (CI_SUFFIX too) and RECORDLOCKING, rewritten only when one changes,
+# so whatever depends on them rebuilds
 VERSION_STAMP = .version-stamp
 .PHONY: FORCE
 FORCE:
 
 $(VERSION_STAMP): FORCE
-	$(Q)echo "$(VERSION) $(DATE) $(foreach c,$(COMPONENTS),$($(c)_VERSION) $($(c)_DATE))" > $(VERSION_STAMP).tmp
+	$(Q)echo "$(VERSION) $(DATE) $(foreach c,$(COMPONENTS),$($(c)_VERSION) $($(c)_DATE)) $(RECORDLOCKING)" > $(VERSION_STAMP).tmp
 	$(Q)if ! cmp -s $(VERSION_STAMP).tmp $(VERSION_STAMP) 2>/dev/null; then \
 		mv $(VERSION_STAMP).tmp $(VERSION_STAMP); \
 	else \

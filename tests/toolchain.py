@@ -46,6 +46,7 @@ def assemble(output, source="src/fat95.s", cpu=None, listing=None, extra=()):
     """
     cpu = cpu or CPU
     command = [str(VASM), "-quiet", "-I" + str(ROOT / "src"), "-Fhunkexe", "-m" + cpu]
+    command.append("-DRECORDLOCKING=1")  # the Makefile default
     if cpu == "68020":
         command.append("-D__68020__=1")
     if listing is not None:
