@@ -7289,30 +7289,10 @@ DiskStatus:
 	bne.s	dst_prot		;Disk read only
 	bra.s	dst_ok
 dst_scsi:
-	lea	SCSIStruct(a4),a0
-	ZCLRL_INIT d0			;d0 free at entry; zero once and reuse below
-	ZCLRL	(a0)+,d0		;SCSI_Data
-	ZCLRL	(a0)+,d0		;SCSI_Length
-	ZCLRL	(a0)+,d0		;SCSI_Actual
-	lea	SCSICmdLine(a4),a1
-	move.l	a1,(a0)+		;SCSI_Command
-	move.w	#6,(a0)+		;SCSI_CmdLength
-	ZCLRW	(a0)+,d0		;SCSI_CmdActual
-	move.b	#SCSIF_READ,(a0)+	;SCSI_Flags
-	ZCLRB	(a0)+,d0		;SCSI_Status
-	ZCLRL	(a0)+,d0		;SCSI_SenseData
-	ZCLRL	(a0)+,d0		;SCSI_SenseLength, _SenseActual
-	move.b	#TESTUNITREADY,(a1)+	;the command line
-	ZCLRB	(a1)+,d0
-	ZCLRW	(a1)+,d0
-	ZCLRW	(a1)+,d0
-	move.l	DiskRequest(a4),a1
-	move.w	#HD_SCSICMD,IO_Command(a1)
-	moveq.l	#SCSI_Sizeof,d0
-	move.l	d0,IO_Length(a1)
-	lea	SCSIStruct(a4),a0
-	move.l	a0,IO_Data(a1)
-	bsr	SafeDoIO
+	moveq.l	#TESTUNITREADY,d0
+	moveq.l	#0,d1
+	sub.l	a1,a1
+	bsr	Do6byteScsi
 	tst.b	d0
 	beq.s	dst_ok
 
@@ -7456,6 +7436,34 @@ du_stale:
 	moveq.l	#TDERR_DISKCHANGED,d0
 	rts
 
+; d0 <- opcode, d1 <- length of the reply, a1 <- &reply or 0;
+; d0 -> IO_Error
+
+Do6byteScsi:
+	lea	SCSIStruct(a4),a0
+	move.l	a1,(a0)+		;SCSI_Data
+	move.l	d1,(a0)+		;SCSI_Length
+	clr.l	(a0)+			;SCSI_Actual
+	lea	SCSICmdLine(a4),a1
+	move.l	a1,(a0)+		;SCSI_Command
+	move.w	#6,(a0)+		;SCSI_CmdLength
+	clr.w	(a0)+			;SCSI_CmdActual
+	move.w	#SCSIF_READ<<8,(a0)+	;SCSI_Flags, SCSI_Status
+	clr.l	(a0)+			;SCSI_SenseData
+	clr.l	(a0)			;SCSI_SenseLength, _SenseActual
+	move.b	d0,(a1)+		;the command line
+	clr.b	(a1)+
+	clr.w	(a1)+
+	move.b	d1,(a1)+
+	clr.b	(a1)
+	move.l	DiskRequest(a4),a1
+	move.w	#HD_SCSICMD,IO_Command(a1)
+	moveq.l	#SCSI_Sizeof,d0
+	move.l	d0,IO_Length(a1)
+	lea	SCSIStruct(a4),a0
+	move.l	a0,IO_Data(a1)
+	bra	SafeDoIO
+
 DiskSense:
 	move.l	d2,-(sp)
 	moveq.l	#0,d2
@@ -7463,33 +7471,11 @@ DiskSense:
 	cmp.b	#45,d2
 	bne.s	ds_end			;pass on other errors
 
-	lea	SCSIStruct(a4),a0
+	moveq.l	#REQUESTSENSE,d0
+	moveq.l	#0,d1
+	not.b	d1
 	lea	SenseBuffer(a4),a1
-	move.l	a1,(a0)+		;SCSI_Data
-	moveq.l	#0,d0
-	not.b	d0
-	move.l	d0,(a0)+		;SCSI_Length
-	clr.l	(a0)+			;SCSI_Actual
-	lea	SCSICmdLine(a4),a1
-	move.l	a1,(a0)+		;SCSI_Command
-	move.w	#6,(a0)+		;SCSI_CmdLength
-	clr.w	(a0)+			;SCSI_CmdActual
-	move.b	#SCSIF_READ,(a0)+	;SCSI_Flags
-	clr.b	(a0)+			;SCSI_Status
-	clr.l	(a0)+			;SCSI_SenseData
-	clr.l	(a0)+			;SCSI_SenseLength, _SenseActual
-	move.b	#REQUESTSENSE,(a1)+	;the command line
-	clr.b	(a1)+
-	clr.w	(a1)+
-	move.b	d0,(a1)+
-	clr.b	(a1)+
-	move.l	DiskRequest(a4),a1
-	move.w	#HD_SCSICMD,IO_Command(a1)
-	moveq.l	#SCSI_Sizeof,d0
-	move.l	d0,IO_Length(a1)
-	lea	SCSIStruct(a4),a0
-	move.l	a0,IO_Data(a1)
-	bsr	SafeDoIO
+	bsr	Do6byteScsi
 	tst.b	d0
 	bne.s	ds_end			;no sense data
 
