@@ -1497,21 +1497,13 @@ Action22:
 	move.l	DP_Arg1(a2),d0
 	bsr	Ok2Write
 	tst.l	d0
-	beq.s	a22_end
+	beq.w	s_return
 
 	move.l	DP_Arg2(a2),-(sp)
 	move.l	d0,-(sp)
 	bsr	MakeDir
 	addq.w	#8,sp
-	tst.l	d0
-	beq.s	a22_end
-
-	pea	(SHARED_LOCK).w
-	move.l	d0,-(sp)
-	bsr	NewLock
-	addq.w	#8,sp
-a22_end:
-	bra.w	s_return
+	bra.w	a_newlock
 
 ;--- ACTION_EXAMINE_OBJECT ---------------------------------
 
@@ -1605,15 +1597,7 @@ Action29:
 a29_1:
 	move.l	d0,a0
 	bsr	xParent
-	tst.l	d0
-	beq.s	a29_end
-
-	pea	(SHARED_LOCK).w
-	move.l	d0,-(sp)
-	bsr	NewLock
-	addq.w	#8,sp
-a29_end:
-	bra.w	s_return
+	bra.w	a_newlock
 
 ;--- ACTION_INHIBIT ----------------------------------------
 
@@ -1986,6 +1970,7 @@ Action1031:
 a1031_open:
 	move.l	d0,a0
 	bsr	OpenXLock
+a_newlock:				;wrap the XLock in d0, if any
 	tst.l	d0
 	beq.s	a1031_end		;locked exclusively
 
