@@ -39,6 +39,7 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 * Large harddisk support via TD64 or direct SCSI
 * Long filenames (up to 104 chars for now)
 * Characters outside the code page as escapes such as `^880`, see [File Names](#file-names)
+* Record locking for programs that share a file, see [Record Locking](#record-locking)
 * Inquiry, read, write, and maintenance access
 * Built-in error check utility
 * Disk formatting using the OS 2.0+ format command
@@ -427,6 +428,12 @@ Works with CompactFlash built-in erase when available.
 Long names hold up to 104 characters, converted with the code page of the language file. A character outside the code page shows as `^` and its code point in base 32, for example `^880` for U+0100, and typing it creates that character. A `^` that would read as an escape shows as `^^` and typing `^^` gives one `^` character.
 
 The `n` Control option chooses another escape character, `+n%` the `%` of fat95 4.2, or turns escapes off with `-n`, see [Control Options](#control-options).
+
+## Record Locking
+
+Programs that share a file can lock the part they work with, using `LockRecord()` and `UnLockRecord()` of AmigaOS 2.0+. A program that wants a locked part waits until it is free or its timeout runs out. Closing the file frees its locks.
+
+The locks are advisory, so they only work between programs that use them. Reads and writes do not check them.
 
 ## Troubleshooting
 
