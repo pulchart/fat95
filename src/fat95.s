@@ -5491,47 +5491,9 @@ _Read:
 _r_group:
 	bsr	CheckMedia
 	bne.w	_r_giveup
-	move.l	EnvecBuf+DE_MaxTransfer(a4),d0
-	move.w	BlockShift(a4),d1
-	lsr.l	d1,d0
-	move.l	d4,d3
-	cmp.l	d4,d0
-	bcc.s	_r_1
-
-	move.l	d0,d3			;do it in portions
-_r_1:
-	move.l	d3,d6
-	lsl.l	d1,d6			;length in Bytes
-	btst	#2,CmdFlags+1(a4)
-	bne.s	_r_scsi
-
-	move.w	ReadCmd(a4),IO_Command(a2)
-	move.l	d6,IO_Length(a2)
-	move.l	a3,IO_Data(a2)
-	move.l	d2,d0
-	rol.l	d1,d0
-	move.l	BlockMask(a4),d1
-	and.l	d0,d1
-	move.l	d1,IO_Actual(a2)	;TD64: HighOffset
-	eor.l	d1,d0
-	move.l	d0,IO_Offset(a2)	;Byte-Offset
-	ZCLRL_INIT d0			;offset stored; d0 is scratch
-	ZCLRL	IO_SecLabel(a2),d0	;no sector label
-	move.l	a2,a1
-	bsr	SafeDoIO
-	bra.s	_r_check
-_r_scsi:
-	cmp.l	#$ffff,d3		;READ10 takes a 16-bit block count
-	bls.s	_r_scsi_go
-	move.l	#$ffff,d3
-	move.w	BlockShift(a4),d1
-	move.l	d3,d6
-	lsl.l	d1,d6
-_r_scsi_go:
-	moveq.l	#READ10,d0
-	moveq.l	#SCSIF_READ,d1
-	bsr	Do10byteScsi
-_r_check:
+	move.w	ReadCmd(a4),d0
+	move.w	#READ10<<8|SCSIF_READ,d1
+	bsr	TransferPart
 	bsr	CheckMedia
 	bne.w	_r_giveup
 	bsr	DiskSense
@@ -5555,20 +5517,9 @@ _r_end:
 	rts
 
 _r_error:
-	move.l	d2,-(sp)		;Block #..
-	move.l	UIText+4*4(a4),-(sp)
-	move.l	d0,-(sp)		;IO_Error
-	move.l	IO_Actual(a2),d0
-	move.w	BlockShift(a4),d1
-	lsr.l	d1,d0
-	add.l	d0,8(sp)		;..of error
-	bsr	DoRequest
-	add.w	#12,sp
-	tst.w	d0
-	beq.s	_r_giveup
-	tst.w	DiskChanged(a4)		;media swapped during the requester?
-	bne.s	_r_giveup		;abort: layout we cached is stale
-	bra.w	_r_group		;"repeat"
+	move.l	UIText+4*4(a4),a0
+	bsr	TransferError
+	bne.w	_r_group		;"repeat"
 _r_giveup:
 	moveq.l	#0,d5
 	addq.l	#1,ReadFailures(a4)
@@ -5605,47 +5556,9 @@ _w_group:
 	bsr	BeginDirtyCycle
 	tst.l	d0
 	beq.w	_w_giveup
-	move.l	EnvecBuf+DE_MaxTransfer(a4),d0
-	move.w	BlockShift(a4),d1
-	lsr.l	d1,d0
-	move.l	d4,d3
-	cmp.l	d4,d0
-	bcc.s	_w_1
-
-	move.l	d0,d3			;do it in portions
-_w_1:
-	move.l	d3,d6
-	lsl.l	d1,d6			;length in Bytes
-	btst	#2,CmdFlags+1(a4)
-	bne.s	_w_scsi
-
-	move.w	WriteCmd(a4),IO_Command(a2)
-	move.l	d6,IO_Length(a2)
-	move.l	a3,IO_Data(a2)
-	move.l	d2,d0
-	rol.l	d1,d0
-	move.l	BlockMask(a4),d1
-	and.l	d0,d1
-	move.l	d1,IO_Actual(a2)	;TD64: HighOffset
-	eor.l	d1,d0
-	move.l	d0,IO_Offset(a2)	;Byte-Offset
-	ZCLRL_INIT d0			;offset stored; d0 is scratch
-	ZCLRL	IO_SecLabel(a2),d0	;no sector label
-	move.l	a2,a1
-	bsr	SafeDoIO
-	bra.s	_w_check
-_w_scsi:
-	cmp.l	#$ffff,d3		;WRITE10 takes a 16-bit block count
-	bls.s	_w_scsi_go
-	move.l	#$ffff,d3
-	move.w	BlockShift(a4),d1
-	move.l	d3,d6
-	lsl.l	d1,d6
-_w_scsi_go:
-	moveq.l	#WRITE10,d0
-	moveq.l	#SCSIF_WRITE,d1
-	bsr	Do10byteScsi
-_w_check:
+	move.w	WriteCmd(a4),d0
+	move.w	#WRITE10<<8|SCSIF_WRITE,d1
+	bsr	TransferPart
 	bsr	CheckMedia
 	bne.w	_w_giveup
 	bsr	DiskSense
@@ -5668,8 +5581,69 @@ _w_end:
 	rts
 
 _w_error:
+	move.l	UIText+5*4(a4),a0
+	bsr	TransferError
+	bne.w	_w_group		;"repeat"
+_w_giveup:
+	moveq.l	#0,d5
+	bsr	LatchWriteFault
+	move.w	#225,ErrorNum(a4)
+	bra.s	_w_end
+
+;--- transfer the next part of a request -------------------
+; d0 <- trackdisk command, d1 <- SCSI opcode << 8 + direction;
+; d2 <- Block #, d4 <- # blocks to go, a2 <- &DiskRequest, a3 <- &data;
+; d0 -> IO_Error, d3 -> # blocks in this part, d6 -> its length in bytes
+
+TransferPart:
+	move.w	d1,-(sp)
+	move.w	d0,IO_Command(a2)
+	move.l	EnvecBuf+DE_MaxTransfer(a4),d0
+	move.w	BlockShift(a4),d1
+	lsr.l	d1,d0
+	move.l	d4,d3
+	cmp.l	d4,d0
+	bcc.s	tpa_1
+
+	move.l	d0,d3			;do it in portions
+tpa_1:
+	move.l	d3,d6
+	lsl.l	d1,d6			;length in Bytes
+	btst	#2,CmdFlags+1(a4)
+	bne.s	tpa_scsi
+
+	addq.l	#2,sp
+	move.l	d6,IO_Length(a2)
+	move.l	a3,IO_Data(a2)
+	move.l	d2,d0
+	rol.l	d1,d0
+	move.l	BlockMask(a4),d1
+	and.l	d0,d1
+	move.l	d1,IO_Actual(a2)	;TD64: HighOffset
+	eor.l	d1,d0
+	move.l	d0,IO_Offset(a2)	;Byte-Offset
+	ZCLRL_INIT d0			;offset stored; d0 is scratch
+	ZCLRL	IO_SecLabel(a2),d0	;no sector label
+	move.l	a2,a1
+	bra	SafeDoIO
+tpa_scsi:
+	cmp.l	#$ffff,d3		;the command takes a 16-bit block count
+	bls.s	tpa_go
+	move.l	#$ffff,d3
+	move.l	d3,d6
+	lsl.l	d1,d6
+tpa_go:
+	move.w	(sp)+,d1
+	move.w	d1,d0
+	lsr.w	#8,d0
+	bra	Do10byteScsi
+
+; a0 <- &message, d0 <- IO_Error, d2 <- Block #, a2 <- &DiskRequest;
+; Z clear -> try again
+
+TransferError:
 	move.l	d2,-(sp)		;Block #..
-	move.l	UIText+5*4(a4),-(sp)
+	move.l	a0,-(sp)
 	move.l	d0,-(sp)		;IO_Error
 	move.l	IO_Actual(a2),d0
 	move.w	BlockShift(a4),d1
@@ -5678,15 +5652,12 @@ _w_error:
 	bsr	DoRequest
 	add.w	#12,sp
 	tst.w	d0
-	beq.s	_w_giveup
+	beq.s	tre_end
 	tst.w	DiskChanged(a4)		;media swapped during the requester?
-	bne.s	_w_giveup		;abort: layout we cached is stale
-	bra.w	_w_group		;"repeat"
-_w_giveup:
-	moveq.l	#0,d5
-	bsr	LatchWriteFault
-	move.w	#225,ErrorNum(a4)
-	bra.s	_w_end
+	seq	d0			;then abort: layout we cached is stale
+	tst.b	d0
+tre_end:
+	rts
 
 ;--- shared SCSI 10-byte command builder/dispatcher --------
 ; d0 <- READ10 / WRITE10 opcode byte
