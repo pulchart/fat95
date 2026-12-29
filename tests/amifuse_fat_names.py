@@ -628,6 +628,58 @@ def case_overwrite(driver, bits):
         check_disk(image, names)
 
 
+def long_entries(name, checksum):
+    """The long name entries of name for a standard entry with that checksum."""
+    raw = name.encode("utf-16-le") + b"\0\0"
+    raw = raw.ljust(-(-len(raw) // 26) * 26, b"\xff") if len(name) % 13 else raw[:-2]
+    parts = [raw[i : i + 26] for i in range(0, len(raw), 26)]
+    out = b""
+    for n in range(len(parts), 0, -1):
+        part, order = parts[n - 1], n | (0x40 if n == len(parts) else 0)
+        out += bytes([order]) + part[:10] + bytes([0x0F, 0, checksum]) + part[10:22]
+        out += b"\0\0" + part[22:]
+    return out
+
+
+def short_checksum(name):
+    check = 0
+    for byte in name:
+        check = ((check >> 1) + ((check & 1) << 7) + byte) & 0xFF
+    return check
+
+
+def case_label(driver, bits):
+    """A long name in front of the volume label, or one whose file is missing in front of another long name, is no volume name: the disk mounts with its files."""
+    label = b"MYDISK     " + bytes([0x08]) + bytes(20)
+    name = "x" * 39
+    second = long_entries("second name.txt", 0x11)
+    roots = {
+        "MYDISK": long_entries(name, short_checksum(label[:11])) + label,
+        None: long_entries(name, short_checksum(second[:11])) + second,
+    }
+    for volume, root in roots.items():
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "label.img"
+            make_image(image, bits, {"a long file name.txt": b"data"})
+            data = bytearray(image.read_bytes())
+            sectors = int.from_bytes(data[22:24], "little") or int.from_bytes(data[36:40], "little")
+            start = (int.from_bytes(data[14:16], "little") + data[16] * sectors) * 512
+            files = data[start : start + 128].rstrip(b"\0")
+            files += bytes(-len(files) % 32)
+            data[start : start + len(root) + len(files)] = root + files
+            image.write_bytes(data)
+            b = bridge(image, driver)
+            try:
+                names = [e["name"] for e in b.list_dir_path("/")]
+                assert names == ["a long file name.txt"], (volume, names)
+                assert b.read_file("/a long file name.txt", 100, 0) == b"data"
+                if volume:
+                    assert b.volume_name() == volume, b.volume_name()
+            finally:
+                b.shutdown_handler()
+                b.close()
+
+
 CASES = [
     (case, bits)
     for bits in (12, 16, 32)
@@ -639,6 +691,7 @@ CASES = [
         case_default,
         case_off,
         case_overwrite,
+        case_label,
     )
 ]
 
@@ -653,7 +706,7 @@ def main():
             print(f"{case.__name__} FAT{bits}: ok")
         CARET["on"] = True
         for case, bits in CASES:
-            if case not in (case_default, case_off, case_overwrite):
+            if case not in (case_default, case_off, case_overwrite, case_label):
                 case(args.driver, bits)
                 print(f"{case.__name__} FAT{bits} with ^: ok")
 
