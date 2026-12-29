@@ -299,6 +299,18 @@ Long names: characters outside the code page as escapes such as ^880 (written he
 | `test_units_outside_the_code_page_show_as_underscore` | ExAddUnit puts _ for a character outside Latin-1 and for a surrogate pair, keeps Latin-1, and still hides what it cannot show. |
 | `test_typed_escapes_are_plain_characters` | ExNextUnit and ExCountUnits read ^880, %880 and ^^ character by character. |
 
+#### `test_name_filter.py`
+
+The name search leaves out other long names before it converts them.
+
+| test | what it guards |
+|---|---|
+| `test_the_wanted_name_passes_in_any_case` | Every length up to the limit passes, in either case, also with characters from $80 and a %. |
+| `test_other_names_are_left_out` | A name of another length or with another ASCII character is rejected, wherever it differs. |
+| `test_characters_beyond_ascii` | Characters from $80 fold as in the full comparison and differ from ASCII ones. |
+| `test_a_code_page_gives_the_units` | With a code page loaded a typed byte stands for its character there, in either case. |
+| `test_letters_and_their_neighbours` | Only letters fold: @ and `, [ and { stay different. |
+
 #### `test_parse_debug95.py`
 
 tools/parse_debug95.py reads debug95 dumps with the layout of src/fat95_vars.i.
