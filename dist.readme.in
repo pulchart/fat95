@@ -5,8 +5,9 @@ Type:         disk/misc
 Version:      @VERSION@
 Requires:     AmigaOS 1.3+ (2.0+ for full functionality), a block device such as compactflash.device, ptable.library for auto-detect
 Architecture: m68k-amigaos
-Replaces:     disk/misc/fat95.v20261201.lha
+Replaces:     disk/misc/fat95.v20261218.lha
 Kurz:         fat12/16/32 Dateisystem-Handler
+URL:          https://github.com/pulchart/fat95
 
 fat95 - FAT12/16/32 filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
 
@@ -17,22 +18,32 @@ COMPONENTS IN THIS RELEASE
 WHAT'S NEW (@DATE@)
 =======================
 
-fat95 5.2:
+fat95 5.3:
 
-This release brings the following improvements, contributed by
-Willem Drijver. Thanks!
+* Fixed a crash when a file whose name on the disk is longer than 104
+  characters was overwritten.
 
-* Quick format of a large FAT32 volume is several times faster, a
-  60 GByte SD card on an Apollo V4 takes 12 seconds instead of 197
-  and an 8 GByte volume on an A1200 13 seconds instead of 39.
+* Fixed a crash or an empty directory when a long name left behind by a
+  deleted file was taken for the name of the disk.
 
-* A new FAT32 volume gets the cluster size Windows and macOS give it,
-  4 KBytes up to 8 GBytes, 8 KBytes up to 16 GBytes, 16 KBytes up to
-  32 GBytes and 32 KBytes above.
+* Fixed a case where one program made a file longer while another had
+  it open too, and the other program's next write could look
+  successful, but the data never reached the file.
 
-* When an SD card is taken out on a device such as sagasd.device,
-  Workbench no longer shows the drive as Busy, it removes the icon as
-  with no disk in.
+* Fixed an issue where deleting or renaming a file with a name over
+  104 characters could hit a different file with a similar name. fat95
+  now refuses such a name and leaves your files alone.
+
+* Fixed the case where an older fat95 in the hard disk's RDB was not
+  replaced by a newer one from ROM, LoadModule or a mountlist with
+  ForceLoad = 1. Drives mounted afterwards now use the newer version,
+  with ForceLoad = 1 those of the same DosType.
+
+* Added record locking, a new feature. Programs that share a file can
+  lock the part they work with (LockRecord()).
+
+* Opening, creating, renaming and deleting files is faster in
+  directories with many long names.
 
 Purpose
 =======
