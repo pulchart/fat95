@@ -384,25 +384,22 @@ def case_blind(b, want):
 
 
 def name_limit(b, want):
-    """A name of exactly 104 bytes with an escape is created and opened by that name; a longer one is cut before an escape the limit splits, and a % that starts no escape stays."""
+    """A name of exactly 104 bytes with an escape is created and opened by that name; a longer one is refused, also where the limit splits an escape."""
     name = "c" * 100 + "\u0416"
     assert len(escaped(name)) == 104
     b.put("/" + escaped(name), b"104")
     want[name] = b"104"
     assert b.read_file("/" + escaped(name), 100, 0) == b"104"
-    for name, kept in (
-        ("c" * 101 + escaped("\u0416"), "c" * 101),
-        ("d" * 100 + escaped("\U0001f600"), "d" * 100),
-        ("e" * 103 + "%Zq", "e" * 103 + "%"),
+    shown = sorted(e["name"] for e in b.list_dir_path("/"))
+    for name in (
+        "c" * 101 + escaped("\u0416"),
+        "d" * 100 + escaped("\U0001f600"),
+        "e" * 103 + "%Zq",
     ):
-        b.put("/" + name, kept[:1].encode())
-        want[kept] = kept[:1].encode()
-        assert b.read_file("/" + name, 100, 0) == want[kept]
-    folder = "f" * 102 + escaped("\u0416")
-    mkdir(b, "f" * 102 + "\u0416")
-    b.put("/" + folder + "/inner.txt", b"inner")
-    want["f" * 102] = None
-    want["f" * 102 + "/inner.txt"] = b"inner"
+        lock, error = b.create_dir(0, name)
+        assert (lock, error) == (0, 210), (name, lock, error)  # invalid component name
+        assert b.locate(0, name)[0] == 0, name
+    assert sorted(e["name"] for e in b.list_dir_path("/")) == shown
 
 
 def attributes(b, name):
