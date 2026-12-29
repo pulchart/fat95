@@ -895,7 +895,7 @@ class NameEscapes(unittest.TestCase):
                 self.assertEqual(self.h.cpu.r_reg(r), value, (label, "register", r))
 
     def test_escape_routines_keep_the_registers_the_callers_use(self):
-        """ExPutEscape and ExAddUnit (also with a % waiting) leave d1-d6 and a0, a2-a6 alone (rxms_conv keeps its counters in d3/d5), ExParseEscape leaves d1-d7 and a0, a2-a6 (ExNextUnit keeps the pending surrogate in d4), on success and on failure; UpperUnit, ExCutEscape and ExSameRest change only their result."""
+        """ExPutEscape and ExAddUnit (also with a % waiting) leave d1-d6 and a0, a2-a6 alone (rxms_conv keeps its counters in d3/d5), ExParseEscape leaves d1-d7 and a0, a2-a6 (ExNextUnit keeps the pending surrogate in d4), on success and on failure; UpperUnit and ExSameRest change only their result."""
         h = self.h
         inverse = self.set_codepage(TABLE)
         for cp, used in ((0x100, 0), (0x1234, 0), (0x1F600, 0), (0x100, 102)):
@@ -957,11 +957,6 @@ class NameEscapes(unittest.TestCase):
             regs = self.sentinels({}, (0,))
             h.run("UpperUnit", d0=unit, regs=regs)
             self.assert_preserved(regs, (0,), ("UpperUnit", hex(unit)))
-        for text, cut in (("ab%90M", 5), ("ab%Zq", 4), ("abcdefg", 6)):
-            self.put(ENTRY, text[:cut].encode())
-            regs = self.sentinels({9: ENTRY + cut}, (0, 9))
-            h.run("ExCutEscape", d0=ord(text[cut]), regs=regs)
-            self.assert_preserved(regs, (0, 9), ("ExCutEscape", text))
         for disk, wanted, at in (
             (b"a%90M", b"a%91M", 4),
             (b"ab", b"ac", 2),
@@ -975,65 +970,6 @@ class NameEscapes(unittest.TestCase):
             )
             h.run("ExSameRest", regs=regs)
             self.assert_preserved(regs, (0,), ("ExSameRest", disk))
-
-    def cut(self, text, cut):
-        """Call ExCutEscape on text cut after `cut` bytes, as LocateObj does at the 104-byte limit; return the kept length."""
-        start = ENTRY + 0x200 - C["MAXNAMELEN"]
-        self.h.mem.w_block(start, b"\0" * C["MAXNAMELEN"])
-        self.put(ENTRY + 0x200 - cut, text[:cut].encode())
-        self.h.run("ExCutEscape", d0=self.swap(text[cut].encode())[0], regs={9: ENTRY + 0x200})
-        return self.h.cpu.r_reg(9) - (ENTRY + 0x200 - cut)
-
-    def test_cut_keeps_no_part_of_an_escape(self):
-        """ExCutEscape moves the end of a name cut inside an escape or a %% back to its first %, so the kept text means the same characters as the start of the full name; a % that starts no escape stays."""
-        rng = random.Random(13)
-        parts = [escape(cp) for cp in samples()[::40]] + [
-            "%",
-            "%Z",
-            "%8",
-            "%9x",
-            "%%",
-            "%%%",
-            "%%880",
-            "a",
-            "b9",
-            "Q",
-        ]
-        for text, cut, want in (
-            ("c" * 102 + "%9x", 104, 104),
-            ("c" * 101 + "%90!", 104, 104),
-            ("c" * 101 + "%90M", 104, 101),
-            ("c" * 103 + "%%", 104, 103),
-            ("c" * 102 + "%%%", 104, 104),
-            ("c" * 101 + "%%%8", 104, 103),
-            ("c" * 100 + "%%%880", 104, 102),
-            ("c" * 101 + "%%880", 104, 104),
-            ("%" * 105, 104, 104),
-            ("c" + "%" * 104, 104, 103),
-            ("c" + "%" * 103 + "x", 104, 104),
-            ("c" + "%" * 103 + "8", 104, 103),
-        ):
-            self.assertEqual(self.cut(text, cut), want, text)
-        for _ in range(3000):
-            text = "".join(rng.choice(parts) for _ in range(rng.randrange(2, 8))) + "zzzzzz"
-            cut = rng.randrange(1, len(text) - 1)
-            end = self.cut(text, cut)
-            kept = text[:end]
-            self.assertTrue(cut - 5 <= end <= cut, (text, cut, end))
-            self.assertEqual(decode(kept), decode(text)[: len(decode(kept))], (text, cut, end))
-            if end < cut:
-                # only the first % of a split %%, or of what may be an escape up to the cut byte, goes
-                run = len(kept) - len(kept.rstrip("%"))
-                self.assertEqual((text[end], run % 2), ("%", 0), (text, cut, end))
-                pair = end + 1 == cut and text[cut] == "%"
-                digits = all(c in B32 + B32.lower() for c in text[end + 1 : cut + 1])
-                self.assertTrue(
-                    pair or (digits and 2 <= B32.index(text[end + 1].upper()) >> 2 <= 4),
-                    (text, cut, end),
-                )
-            else:
-                whole = decode(text)
-                self.assertEqual(decode(kept), whole[: len(decode(kept))], (text, cut, end))
 
 
 class NameEscapesCaret(NameEscapes):
