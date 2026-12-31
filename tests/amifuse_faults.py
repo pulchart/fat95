@@ -10,6 +10,7 @@ import random
 import shutil
 import struct
 import subprocess
+import sys
 import tempfile
 from types import SimpleNamespace
 
@@ -22,19 +23,24 @@ from amifuse_dosrules import (
     CREATE_DIR,
     DELETE,
     END,
+    EXCLUSIVE,
     NEW_FILE,
     OLD_FILE,
     READ_WRITE,
     SET_FILE_SIZE,
     Packets,
+    Records,
 )
-from amifuse_exfat import bridge
+from amifuse_exfat import bridge, packet64
 from amifuse_images import inspect_image
 import amifuse_media as media
 from amifuse_seek import SET_COMMENT, by_hand, check, clear_dirty, data_start, volume, words
 import exfat_image as ex
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "tools"))
+import parse_debug95  # noqa: E402
+
 PROFILES = ("fat12_1440", "fat16_32m", "fat32_128m", "exfat")
 FLUSH = 27
 READ, WRITE = 82, 87
@@ -753,6 +759,61 @@ def beyond_4_gbytes(driver, d):
             b.close()
 
 
+def errors_in_a_dump(driver, d, profile):
+    """The state debug95 asks for keeps the last DOS error, the failed read and the write fault."""
+    b, _ = volume(d, driver, profile)
+    p = Packets(b)
+    layout = parse_debug95.Layout(parse_debug95.VARS)
+
+    def shown():
+        at, error = p.send(1007, 0)  # what debug95 sends
+        assert at and not error
+        path = d / "state.dump"
+        path.write_bytes(bytes(b.mem.r_block(at, b.mem.r32(at))))
+        dump = parse_debug95.Dump(path, layout)
+        assert not dump.warnings()
+        return {s.label: dump.show(s)[0] for s in layout.shows}
+
+    try:
+        p.put("FILE", b"f" * 200000)
+        b.flush_volume()
+        state = shown()
+        assert state["last DOS error"] == "none", state
+        assert state["buffers"] == "5", state
+        assert p.open("MISSING", OLD_FILE)[1] == 205
+        assert b.list_dir_path("/")  # ends with 232
+        assert shown()["last DOS error"].startswith("205 "), shown()
+        packet64(b, 8002, 0)  # an invalid handle, on FAT an unknown packet
+        code = "211 " if profile == "exfat" else "209 "
+        assert shown()["last DOS error"].startswith(code), shown()
+        if profile in ("fat12_1440", "fat16_32m"):
+            files = iter(range(600))
+            while (got := p.try_open(f"F{next(files)}", NEW_FILE)) == "ok":
+                pass
+            assert got == 232, got  # the root directory is full
+            assert shown()["last DOS error"].startswith("232 "), shown()
+        locks = Records(p)
+        with p.handles("FILE", READ_WRITE, READ_WRITE) as (one, two):
+            assert locks.lock(one, 0, 5, EXCLUSIVE) == "ok"
+            assert locks.lock(two, 0, 5, EXCLUSIVE, 25) == 242  # answered by the timer
+            assert shown()["last DOS error"].startswith("242 "), shown()
+        with p.handles("FILE", OLD_FILE) as (fh,):
+            p.seek(fh, 100000)
+            with Faults(lambda w, o, n: not w):
+                assert read(b, fh, 50000)[0] == (-1, 225)
+            state = shown()
+        assert state["last DOS error"].startswith("225 "), state
+        assert state["last read"].startswith("20 ") and state["failed reads"] == "1", state
+        assert state["write fault"] == "no", state
+        with Faults(lambda w, o, n: w):
+            p.send(DELETE, 0, "FILE")
+            p.send(FLUSH)
+        state = shown()
+        assert state["write fault"] == "yes" and state["state"] == "write protected", state
+    finally:
+        b.close()
+
+
 ONCE = (
     beyond_4_gbytes,
     odd_buffer,
@@ -764,6 +825,7 @@ ONCE = (
     nearly_4_gbytes,
 )
 EACH = {
+    errors_in_a_dump: PROFILES,
     failed_append: PROFILES,
     failed_close: PROFILES,
     close_error_keeps_others: PROFILES,

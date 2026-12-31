@@ -74,10 +74,10 @@ Errors     last DOS error              none
 
 **Partition** shows which partition fat95 picked, where it starts and how large it is. Number 0 means fat95 found no partition table and uses the medium or the RDB partition as a whole.
 
-**Volume** shows the volume as AmigaDOS sees it. Mounted clean is no for a volume that was dirty at mount, and such a volume stays dirty.
+**Volume** shows the volume as AmigaDOS sees it. Mounted clean is no for a volume that was dirty at mount, and such a volume stays dirty. It is also no when the dirty flag is not in use, as on FAT12, which has none.
 
 **Activity** counts the locks and files still open, which keep a volume from being unmounted.
 
 **Names** shows whether the language file supplied the `[unicode]` and `[oem]` tables that convert file names.
 
-**Errors** keeps the last DOS error, the last device error with the block it read, and how many reads failed. A write fault blocks every further write until the volume is mounted again.
+**Errors** keeps the last DOS error a program got since the handler started, without the 232 that ends a directory listing. Last read is the device error of the last read that reached the device and none after a read without one, last block read is where the last read began, and failed reads counts them since the mount or the last `!scandisk`. A write fault blocks every further write until the volume is mounted again.

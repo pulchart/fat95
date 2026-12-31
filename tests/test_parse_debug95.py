@@ -117,7 +117,8 @@ class Summary(unittest.TestCase):
         put("FreeClusters", 1024)
         put("FATType", -1)
         put("CmdFlags", 0x0002)
-        put("ErrorNum", 226)
+        put("LastDosError", 226)
+        put("NumBuffers", 50)
         f = layout.fields["LastVolName"]
         data[f.offset : f.offset + 5] = b"CARD\0"
         with tempfile.TemporaryDirectory() as d:
@@ -132,6 +133,8 @@ class Summary(unittest.TestCase):
         self.assertEqual(shown["free"], ["4 MiB"])
         self.assertEqual(shown["features"], ["TD64 commands available"])
         self.assertEqual(shown["last DOS error"], ["226 no disk"])
+        self.assertEqual(shown["buffers"], ["50"])
+        self.assertEqual(layout.fields["NumBuffers"].size, 2)
 
     def test_other_build_is_named(self):
         """A dump whose size differs from the layout warns that it needs the layout of its own build."""

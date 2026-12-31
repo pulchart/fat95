@@ -1172,6 +1172,10 @@ s_return:
 
 	ext.l	d0
 	move.l	d0,DP_Res2(a2)
+	cmp.w	#232,d0
+	beq.s	s_timer			;the end of a directory
+
+	move.w	d0,LastDosError(a4)	;for debug95
 s_timer:
 	tst.w	NewFlags(a4)
 	beq.s	s_reply
@@ -7398,10 +7402,6 @@ svp_layok:
 ;-- target: selector n (1-based) picks pe_PartIndex n-1; 0 -> lowest index
 	moveq.l	#0,d3
 	move.b	PartitionSelector(a4),d3
-	move.l	d3,d2
-	bne.s	svp_haveS
-	moveq.l	#1,d2			;PartitionNum stays nonzero: partitioned
-svp_haveS:
 	subq.l	#1,d3			;d3 = wanted index (-1 = lowest)
 ;-- ptable's writers rewrite the list under ptr_Lock; a reader must walk it
 ;   under Forbid (or take the lock), or a concurrent unmount frees entries
@@ -7480,7 +7480,8 @@ svp_free:
 	move.l	PENT_BlockCount(a5),TotalBlocks(a4)
 	clr.l	HiddenBlocks(a4)
 	move.w	#2,FATType(a4)		;auto width (refined from the boot block)
-	move.w	d2,PartitionNum(a4)
+	addq.l	#1,d6			;from 1, 0 = no partition table
+	move.w	d6,PartitionNum(a4)
 	CALLEXEC Permit
 	moveq.l	#1,d0
 	movem.l	(sp)+,d2-d6/a0-a3/a5-a6
@@ -12798,6 +12799,7 @@ cds_demand:
 	bcc.s	cds_end			;..suffices
 cds_rootfull:
 	move.w	#232,ErrorNum(a4)	;fixed length root full
+	move.w	#232,LastDosError(a4)	;s_return takes 232 for the end of a directory
 	clr.l	(a0)
 	bra.s	cds_end
 
@@ -15812,6 +15814,9 @@ AnswerRecord:
 	move.l	RL_Packet(a3),a0
 	clr.l	RL_Packet(a3)
 	move.l	d0,DP_Res2(a0)
+	beq.s	anr_ok
+	move.w	d0,LastDosError(a4)
+anr_ok:
 	seq	d0
 	ext.w	d0
 	ext.l	d0			;TRUE without an error
@@ -18172,6 +18177,7 @@ a64_false:
 	moveq.l	#0,d0
 	move.w	ErrorNum(a4),d0
 	move.l	d0,16(a2)
+	move.w	d0,LastDosError(a4)
 	cmp.w	#8002,DP_Type+2(a2)
 	beq	a64_minus
 	cmp.w	#8004,DP_Type+2(a2)

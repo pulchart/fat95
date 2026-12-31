@@ -227,7 +227,7 @@ class Layout:
             if name in self.fields or any(t[0] == name for t in top + members):
                 self.error(no, "%s is defined twice" % name)
                 continue
-            size = re.match(r"^\.([bwl])\b", comment) if rs is None else None
+            size = re.match(r"^\.([bwl])\b", comment)
             entry = [name, expr, SIZES[size[1]] if size else None, no, comment]
             current = entry
             if name == END:
