@@ -72,6 +72,7 @@ LastCluster		rs.l	1
 ClusterShift		rs.w	1		;log2(Blocks/Cluster)
 ClusterSniff		rs.w	1		;# blocks in last cluster if smaller
 DirtyShift		rs.w	1		;log2(Bytes/dirty flag), see BB_DirtyFlags
+ExActiveFat		rs.w	1		;exFAT, 1: the 2. FAT and bitmap are active
 ClusterSize		rs.l	1
 ClusterMask		rs.l	1		;Byte mask
 ClusterBlockMask	rs.l	1		;block number mask

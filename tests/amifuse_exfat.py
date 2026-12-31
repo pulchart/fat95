@@ -2185,6 +2185,143 @@ def case_largest_clusters(driver):
         check_tree(image, {"A.BIN": payload(5000, 3), "B.BIN": payload(300001, 4)})
 
 
+def case_dir_without_cluster(driver):
+    """A directory without a cluster is empty: it hides the root's files, takes new ones and can be deleted."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "nodir.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "NODIR") as v:
+            v.add_file("ROOT.TXT", b"root")
+            for name in ("fill", "gone"):
+                v.add_entry(None, name, 0x10, 0, 0, 0, 0)
+        want = {"ROOT.TXT": b"root", "fill": None}
+        b = bridge(image, driver)
+        try:
+            for name in ("fill", "gone"):
+                assert listing(b, "/" + name) == {}, name
+                assert exall(b, name) == {}, name
+                assert b.locate(0, name + "/ROOT.TXT")[0] == 0, name
+            okay(b.delete_object(0, "gone"))
+            for i in range(3):
+                b.put(f"/fill/f{i}.txt", f"f{i}".encode())
+                want[f"fill/f{i}.txt"] = f"f{i}".encode()
+            assert set(listing(b, "/fill")) == {"f0.txt", "f1.txt", "f2.txt"}
+            assert set(listing(b, "/")) == {"ROOT.TXT", "fill"}
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def case_size_beyond_volume(driver):
+    """Packet 8003 refuses a size the volume cannot hold with 221 (disk is full) and leaves the file alone."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "huge.img"
+        data = payload(10000, 221)
+        with ex.mkfs(image, 64 * 1024 * 1024, "HUGE") as v:
+            v.add_file("F.BIN", data)
+            shift = v.cluster_size.bit_length() - 1
+        b = bridge(image, driver)
+        try:
+            handle, lock = reopen(b, "/F.BIN")
+            for size in (2**27, 2**32, 2 ** (32 + shift), 2 ** (32 + shift) + 5, 2**62, 2**63 - 1):
+                r = packet64(b, 8003, handle, size >> 32, size & 0xFFFFFFFF, 0xFFFFFFFF)
+                assert (r["res1"], r["res2"]) == (FALSE64, 221), (size, r)
+                assert packet64(b, 8004, handle)["res1"] == len(data), size
+            done(b, handle, lock)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"F.BIN": data})
+
+
+def case_active_fat(driver):
+    """With two FATs the allocation bitmap of the active one counts and is written; without that bitmap the volume is write protected."""
+    for active, both in ((0, True), (1, True), (1, False)):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "two.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "TWOFAT") as v:
+                v.add_file("KEEP.BIN", payload(20000, 231))
+                second = v.allocate(-(-v.bitmap_len // v.cluster_size))
+                for a, c in zip(second, second[1:] + [ex.EOC], strict=True):
+                    v.fat_set(a, c)
+                other = v.allocate(8)  # used in the second bitmap only
+                size = v.fat_length * v.sector
+                fat2 = v.fat_offset * v.sector + size
+                assert fat2 + size <= v.heap_offset * v.sector
+                v.write(fat2, v.read(v.fat_offset * v.sector, size))
+                bitmap = v.read(v.cluster_offset(v.bitmap_first), v.bitmap_len)
+                v.write(v.cluster_offset(second[0]), bitmap)
+                for cluster in other:
+                    v.bit_set(cluster, False)
+                root = bytearray(v.read_cluster(v.root))
+                slot = next(i for i in range(0, len(root), 32) if root[i] == 0)
+                entry = struct.pack("<BB18xIQ", 0x81, 1, second[0], v.bitmap_len)
+                if both:
+                    root[slot : slot + 32] = entry
+                v.write_cluster(v.root, bytes(root))
+                for base in (0, 12 * v.sector):
+                    v.write(base + 110, b"\2")
+                    v.write(base + 106, bytes([active]))
+                    total = ex.boot_checksum(v.read(base, 11 * v.sector))
+                    v.write(base + 11 * v.sector, struct.pack("<I", total) * (v.sector // 4))
+                bitmaps = [v.cluster_offset(v.bitmap_first), v.cluster_offset(second[0])]
+                length, cs = v.bitmap_len, v.cluster_size
+                before = [v.read(at, length) for at in bitmaps]
+            b = bridge(image, driver)
+            try:
+                assert b.read_file("/KEEP.BIN", 20000, 0) == payload(20000, 231)
+                if both:
+                    b.put("/NEW.BIN", payload(cs * 3, 232))
+                    assert b.read_file("/NEW.BIN", cs * 3, 0) == payload(cs * 3, 232)
+                else:
+                    lock, err = b.create_dir(0, "no")
+                    assert (lock, err) == (0, 214), (lock, err)  # disk is write protected
+            finally:
+                b.shutdown_handler()
+                b.close()
+            with ex.ExFat(image) as v:
+                after = [v.read(at, length) for at in bitmaps]
+                assert after[1 - active] == before[1 - active], (active, both)
+                used = [
+                    sum(x.bit_count() for x in part) for part in (before[active], after[active])
+                ]
+                assert used[1] - used[0] == (3 if both else 0), (active, both, used)
+                if both and active:
+                    v.fat_offset += v.fat_length
+                assert v.read_file(v.walk()["KEEP.BIN"]) == payload(20000, 231)
+                if both:
+                    new = v.walk()["NEW.BIN"]
+                    chain = v.chain(new.first, new.size, new.contiguous)
+                    assert not (active and set(chain) & set(other)), chain
+                    assert v.read_file(new) == payload(cs * 3, 232)
+
+
+def case_full_directory(driver):
+    """A directory that ends with deleted entries and has no unused one: a missing name is not found and new files enlarge it."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "fulldir.img"
+        want = {"full": None}
+        with ex.mkfs(image, 64 * 1024 * 1024, "FULLDIR", cluster_kib=4) as v:
+            v.mkdir("full")
+            for i in range(32):  # 4 entries each, 128 in the cluster
+                v.add_file(f"full/name-of-20-chars-{i:03}", f"{i}".encode())
+                want[f"full/name-of-20-chars-{i:03}"] = f"{i}".encode()
+            assert v.walk()["full"].size == v.cluster_size
+        b = bridge(image, driver)
+        try:
+            okay(b.delete_object(0, "full/name-of-20-chars-031"))
+            del want["full/name-of-20-chars-031"]
+            assert b.locate(0, "full/missing") == (0, 205), b.locate(0, "full/missing")
+            for i in range(3):
+                b.put(f"/full/more{i}.txt", f"more{i}".encode())
+                want[f"full/more{i}.txt"] = f"more{i}".encode()
+            assert len(listing(b, "/full")) == 34
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
 def case_dot_names(driver):
     """The names . and .. are refused with 210 (invalid component name), names that start with a dot are not."""
     with tempfile.TemporaryDirectory() as d:
@@ -2204,6 +2341,33 @@ def case_dot_names(driver):
         check_tree(image, {"A.TXT": b"a", "...": None, ".x": None, "..x": None})
 
 
+def boot_change(v, changes):
+    """Write bytes (offset -> value) into both boot sectors and fix the checksums."""
+    for base in (0, 12 * v.sector):
+        for offset, value in changes.items():
+            v.write(base + offset, bytes([value]))
+        total = ex.boot_checksum(v.read(base, 11 * v.sector))
+        v.write(base + 11 * v.sector, struct.pack("<I", total) * (v.sector // 4))
+
+
+def case_revision(driver):
+    """Minor revisions mount, another major revision is no DOS disk."""
+    for minor, major, want in (
+        (0, 1, b"DOS\0"),
+        (7, 1, b"DOS\0"),
+        (0, 2, b"NDOS"),
+        (0, 0, b"NDOS"),
+    ):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "rev.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "REV") as v:
+                boot_change(v, {104: minor, 105: major})
+            b = bridge(image, driver)
+            try:
+                assert disk_type(b) == want, (major, minor, disk_type(b))
+            finally:
+                b.shutdown_handler()
+                b.close()
 
 
 def case_owner64(driver):
@@ -2229,6 +2393,69 @@ def case_owner64(driver):
         finally:
             b.shutdown_handler()
             b.close()
+
+
+def root_entry(v, entry):
+    """Write a raw entry into the first unused slot of the root directory."""
+    root = bytearray(v.read_cluster(v.root))
+    slot = next(i for i in range(0, len(root), 32) if root[i] == 0)
+    root[slot : slot + 32] = entry
+    v.write_cluster(v.root, bytes(root))
+
+
+def case_unknown_root_entries(driver):
+    """An unknown critical entry in the root makes the volume read only, an unknown benign one does not."""
+    for kind, writable in ((0x84, False), (0x9F, False), (0xA5, True), (0x04, True)):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "crit.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "CRIT") as v:
+                v.add_file("A.TXT", b"a")
+                root_entry(v, bytes([kind]) + bytes(31))
+            b = bridge(image, driver)
+            try:
+                assert b.read_file("/A.TXT", 1, 0) == b"a", hex(kind)
+                lock, err = b.create_dir(0, "new")
+                assert (bool(lock), err) == (writable, 0 if writable else 214), (hex(kind), err)
+                if lock:
+                    b.free_lock(lock)
+            finally:
+                b.shutdown_handler()
+                b.close()
+
+
+def case_fragmented_bitmap(driver):
+    """An allocation bitmap in two pieces makes the volume read only; without links in the FAT it counts as one piece."""
+    for linked in (True, False):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "frag.img"
+            with ex.mkfs(image, 256 * 1024 * 1024, "FRAG", cluster_kib=4) as v:
+                v.add_file("A.TXT", b"a")
+                second = v.bitmap_first + 1
+                assert v.bitmap_len > v.cluster_size and v.fat_get(v.bitmap_first) == second
+                if linked:
+                    v.allocate(3)
+                    other = v.allocate(1)[0]
+                    v.write_cluster(other, v.read_cluster(second))
+                    v.fat_set(v.bitmap_first, other)
+                    v.fat_set(other, ex.EOC)
+                else:
+                    v.fat_set(v.bitmap_first, 0)
+                bitmap = v.read(v.cluster_offset(v.bitmap_first), v.bitmap_len)
+            b = bridge(image, driver)
+            try:
+                assert b.read_file("/A.TXT", 1, 0) == b"a", linked
+                lock, err = b.create_dir(0, "new")
+                assert (bool(lock), err) == (not linked, 214 if linked else 0), (linked, err)
+                if lock:
+                    b.free_lock(lock)
+            finally:
+                b.shutdown_handler()
+                b.close()
+            if linked:
+                with ex.ExFat(image) as v:
+                    assert v.read(v.cluster_offset(v.bitmap_first), v.bitmap_len) == bitmap
+
+
 CASES = [
     case_mount_and_read,
     case_exfat_off,
@@ -2279,8 +2506,15 @@ CASES = [
     case_upcase_missing,
     case_big_clusters,
     case_largest_clusters,
+    case_dir_without_cluster,
+    case_size_beyond_volume,
+    case_active_fat,
+    case_full_directory,
     case_dot_names,
+    case_revision,
     case_owner64,
+    case_unknown_root_entries,
+    case_fragmented_bitmap,
 ]
 
 
