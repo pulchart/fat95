@@ -168,6 +168,7 @@ class BlockSizeTests(unittest.TestCase):
         try:
             h.set("FirstBlock", first)
             h.set("BlockShift", old_shift, 2)
+            h.set("DirtyShift", old_shift, 2)
             h.run("RescaleFirst", d0=new_size)
             return h.get("FirstBlock"), not h.cpu.r_sr() & 4
         finally:

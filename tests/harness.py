@@ -115,6 +115,7 @@ class Handler:
         self.set_if("CleanBufferSize", 512)
         self.set("BlockSize", 512, 2)
         self.set("BlockShift", 9, 2)
+        self.set("DirtyShift", 9, 2)
         self.set("BlockMask", 511)
         self.set("ReadCmd", 2, 2)
         self.set("WriteCmd", 3, 2)

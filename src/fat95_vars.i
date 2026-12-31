@@ -70,6 +70,7 @@ RootDirEnd		rs.l	1
 LastCluster		rs.l	1
 ClusterShift		rs.w	1		;log2(Blocks/Cluster)
 ClusterSniff		rs.w	1		;# blocks in last cluster if smaller
+DirtyShift		rs.w	1		;log2(Bytes/dirty flag), see BB_DirtyFlags
 ClusterSize		rs.l	1
 ClusterMask		rs.l	1		;Byte mask
 ClusterBlockMask	rs.l	1		;block number mask
@@ -200,6 +201,7 @@ ExUpcaseClu		rs.l	1		;first cluster of the up-case table
 ExUpcaseLen		rs.l	1		;up-case table size in bytes
 ClusterBlocks		rs.l	1		;blocks per cluster, BlocksPerCluster is a byte
 FATStartL		rs.l	1		;first FAT block, FATStartBlock is a word
+ExUpper			rs.l	1		;512 words: up-case mapping of the first 512 units
 RegStart		rs.l	1		;start block given to RegisterPartition, in the
 						;row's blocks; UnregisterPartition passes it back
 WantedName		rs.l	1		;name component ReadWanted looks for, or 0
