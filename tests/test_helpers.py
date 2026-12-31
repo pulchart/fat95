@@ -87,6 +87,7 @@ class HelperContracts(unittest.TestCase):
                     h.result(1)
 
                 h.stub("ReadXMSDE", read_entry)
+                h.set("ErrorNum", 0, 2)  # as before each packet
                 self.assertEqual(self.call("ExamineAll", directory, target, 1024, 4, control), 0)
                 self.assertEqual(h.mem.r32(control + C["EAC_Entries"]), 0 if flags & 8 else 1)
                 if not flags & 8:

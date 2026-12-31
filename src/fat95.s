@@ -12720,8 +12720,11 @@ exn_read:
 	pea	EXN_DISKKEY(a5)
 	bsr	ReadXMSDE
 	addq.w	#8,sp
+	tst.w	ErrorNum(a4)
+	bne.s	exn_error		;read error
+
 	tst.w	d0
-	beq.s	exn_dirend		;end of chain or read error
+	beq.s	exn_dirend		;end of chain
 
 	move.b	MSDE_Name(a3),d0
 	beq.s	exn_dirend		;unused from here
@@ -13004,8 +13007,11 @@ exa_entry:
 	pea	EXA_DISKKEY(a5)
 	bsr	ReadXMSDE
 	addq.w	#8,sp
+	move.w	ErrorNum(a4),d1
+	bne.w	exa_done		;read error
+
 	tst.w	d0
-	beq.w	exa_dirend		;read error
+	beq.w	exa_dirend		;end of chain
 
 	lea	EXA_MSDEBUF(a5),a0
 	move.b	(a0),d0
