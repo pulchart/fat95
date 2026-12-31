@@ -6211,6 +6211,7 @@ scb_exfat:
 	rts
 scb_xdirty:
 	bset	d6,(a0)
+	bclr	#3,(a0)			;ClearToZero
 	st	112-106(a0)		;PercentInUse: not kept up to date
 	rts
 
@@ -9880,6 +9881,31 @@ EX_CKS4	macro
 ;--- exFAT: update the primary and stream entries of an object ---
 ; Rewrites attributes, times, first cluster and size in place and fixes
 ; the set checksum; the name entries stay as they are.
+; Last access of a set. There is a date in memory but no time: the change
+; time on the day of the change, otherwise 0:00. A later time on disk stays.
+; a2 <- &primary entry, a3 <- &ExtMSDirEntry; d0/d1 trashed
+
+ExPutAccess:
+	move.l	d2,-(sp)
+	move.w	MSDE_ADate(a3),d1
+	moveq.l	#0,d2
+	cmp.w	MSDE_Date(a3),d1
+	bne	epa_1
+	move.w	MSDE_Time(a3),d2
+epa_1:
+	ReadLE_W 18,a2,d0
+	cmp.w	d1,d0
+	bne	epa_set
+	ReadLE_W 16,a2,d0
+	cmp.w	d2,d0
+	bcc	epa_end
+epa_set:
+	WriteLE_W 16,a2,d2
+	WriteLE_W 18,a2,d1
+epa_end:
+	move.l	(sp)+,d2
+	rts
+
 ; a0 <- &ExtMSDirEntry
 
 ExWriteStd:
@@ -9911,10 +9937,7 @@ ExWriteStd:
 	WriteLE_W 12,a2,d0
 	move.w	MSDE_Date(a3),d0
 	WriteLE_W 14,a2,d0
-	move.w	MSDE_Time(a3),d0
-	WriteLE_W 16,a2,d0
-	move.w	MSDE_ADate(a3),d0
-	WriteLE_W 18,a2,d0
+	bsr	ExPutAccess
 	move.b	MSDE_CMilSecs(a3),20(a2)
 	move.b	XMSDE_MMilSecs(a3),21(a2)
 	clr.b	22(a2)			;UTC offsets: not valid, local time
@@ -10281,10 +10304,7 @@ exw_clear:
 	WriteLE_W 12,a2,d0
 	move.w	MSDE_Date(a3),d0
 	WriteLE_W 14,a2,d0
-	move.w	MSDE_Time(a3),d0
-	WriteLE_W 16,a2,d0
-	move.w	MSDE_ADate(a3),d0
-	WriteLE_W 18,a2,d0
+	bsr	ExPutAccess
 	move.b	MSDE_CMilSecs(a3),20(a2)
 	move.b	XMSDE_MMilSecs(a3),21(a2)
 

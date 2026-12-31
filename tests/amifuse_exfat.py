@@ -2391,6 +2391,25 @@ def case_owner64(driver):
             b.close()
 
 
+def case_clear_to_zero(driver):
+    """The first write clears ClearToZero in the volume flags, a mount without a write keeps it."""
+    for write in (False, True):
+        with tempfile.TemporaryDirectory() as d:
+            image = Path(d) / "ctz.img"
+            with ex.mkfs(image, 64 * 1024 * 1024, "CTZ") as v:
+                v.add_file("A.TXT", b"a")
+                v.write(106, b"\x08")
+            b = bridge(image, driver)
+            try:
+                assert b.read_file("/A.TXT", 1, 0) == b"a"
+                if write:
+                    b.put("/B.TXT", b"b")
+            finally:
+                b.shutdown_handler()
+                b.close()
+            assert image.open("rb").read(512)[106] == (0 if write else 8), write
+
+
 def root_entry(v, entry):
     """Write a raw entry into the first unused slot of the root directory."""
     root = bytearray(v.read_cluster(v.root))
@@ -2491,6 +2510,36 @@ def case_labels(driver):
                     b.close()
 
 
+def case_access_time(driver):
+    """Protect keeps the time of the last access; a file changed later that day shows the change time."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "atime.img"
+        read = {"LATER.TXT": ex.dos_stamp(day=26, hour=17), "SAME.TXT": ex.dos_stamp(hour=20)}
+        with ex.mkfs(image, 64 * 1024 * 1024, "ATIME") as v:
+            for name in read:
+                v.add_file(name, b"x")
+            root = bytearray(v.read_cluster(v.root))
+            for i in range(0, len(root), 32):
+                if root[i] == 0x85:
+                    count = 1 + root[i + 1]
+                    name = root[i + 66 : i + 96].decode("utf-16-le").rstrip("\0")
+                    struct.pack_into("<I", root, i + 16, read[name])
+                    parts = [bytes(root[i + 32 * n : i + 32 * n + 32]) for n in range(count)]
+                    struct.pack_into("<H", root, i + 2, ex.entry_checksum(parts))
+            v.write_cluster(v.root, bytes(root))
+        b = bridge(image, driver)
+        try:
+            for name in read:
+                okay(dos(b, 21, 0, 0, bstr(b, name), 5))  # ACTION_SET_PROTECT
+        finally:
+            b.shutdown_handler()
+            b.close()
+        with ex.ExFat(image) as v:
+            for name, entry in v.walk().items():
+                assert entry.attrs & 1, name
+                assert struct.unpack_from("<I", entry.raw[0], 16)[0] == read[name], name
+
+
 CASES = [
     case_mount_and_read,
     case_exfat_off,
@@ -2548,9 +2597,11 @@ CASES = [
     case_dot_names,
     case_revision,
     case_owner64,
+    case_clear_to_zero,
     case_unknown_root_entries,
     case_fragmented_bitmap,
     case_labels,
+    case_access_time,
 ]
 
 
