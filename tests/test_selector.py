@@ -130,6 +130,7 @@ class PickTests(unittest.TestCase):
             h.mem.w32(node + C["PENT_BlockCount"], 100)
             h.mem.w32(node + C["PENT_DosType"], dostype)
         found = h.run("svp_pick")
+        self.number = h.get("PartitionNum", 2)
         return h.get("FirstBlock") if found else None
 
     # primary FAT, primary non-FAT, then the first MBR logical at index 4
@@ -144,7 +145,9 @@ class PickTests(unittest.TestCase):
     def test_selector_zero_takes_the_lowest_index(self):
         """FAT\\0 on partitioned media falls back to the lowest FAT index."""
         self.assertEqual(self.pick(0, list(reversed(self.CARD))), 1000)
+        self.assertEqual(self.number, 1)
         self.assertEqual(self.pick(0, self.CARD[1:]), 5000)
+        self.assertEqual(self.number, 5)
 
     def test_absent_and_other_unit_entries_are_skipped(self):
         """A removed card's entry or another unit's never answers the index."""
