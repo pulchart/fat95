@@ -42,6 +42,8 @@ replacement and write/flush-failure cases; restart cycles do not repeat these.
 
 `amifuse_dosrules.py` checks the errors for names over 104 characters, paths through a file, shared opens and record locks, then opens a file twice and checks reads, writes, seeks and resizes on both handles against a model; it needs dosfstools and exfatprogs.
 
+`amifuse_metadata.py` makes random changes to files and directories (create, move, delete, protection, comment, owner, date, with locks and files held open) and compares Examine, ExNext, ExAll and the held locks with a model, also after a remount. Fixed cases check dates, attributes on the disk, links, locks, paths with slashes, full volumes and read errors during a listing. `--first`, `--seeds`, `--steps` and `--check-every` choose the random runs; it needs dosfstools and exfatprogs.
+
 Other image scripts run separately; see [INVENTORY.md](INVENTORY.md).
 Only `amifuse_fuse.py` needs fuse3 and access to `/dev/fuse`.
 Set `FAT95_BASELINE_DRIVER` to a second handler binary for A/B comparisons.
