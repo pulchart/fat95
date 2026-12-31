@@ -12978,6 +12978,12 @@ ExamineAll:
 	subq.w	#5,d2
 	lsr.l	d2,d0			;..or resume previous invocation
 	clr.l	EAC_LastKey(a1)
+	move.l	TotalBlocks(a4),d3
+	lsl.l	d2,d3
+	lsr.l	d2,d3
+	cmp.l	TotalBlocks(a4),d3
+	bne	exa_far			;128 GBytes or more
+	moveq.l	#0,d3
 	bra.s	exa_start
 exa_new:
 	bsr	DirBlock
@@ -13235,18 +13241,75 @@ exa_n1:
 	move.l	a3,a2
 	bra.w	exa_entry
 
+;- - 128 GBytes or more: EAC_LastKey lacks the high bits of
+;    the block, so it counts the blocks of the directory
+
+exa_far:
+	move.l	d1,-(sp)
+	move.l	d0,d3			;blocks to skip
+	move.l	8(a5),a0		;&XLock
+	bsr	DirBlock
+	bra.s	exa_fnext
+exa_fclust:
+	cmp.l	ClusterBlocks(a4),d3
+	bcs.s	exa_finside
+	sub.l	ClusterBlocks(a4),d3
+	bsr.s	exa_ncluster
+exa_fnext:
+	tst.l	d0
+	bne.s	exa_fclust
+	bra.s	exa_ffound		;end of the dir
+exa_finside:
+	add.l	d3,d0
+exa_ffound:
+	move.l	(sp)+,d1
+	moveq.l	#0,d3
+	bra	exa_start
+
+exa_ncluster:
+	add.l	ClusterBlocks(a4),d0
+	subq.l	#1,d0
+	bra	NextBlock		;first block of the next cluster
+
 ;- - Return - - - - - - - - - - - - - - - - - - - - - - - -
 
 exa_overrun:				;if buffer full..
+	move.l	24(a5),a1		;&ExAllControl
+	move.l	d3,(a1)			;EAC_Entries
 	move.l	EXA_LASTKEY(a5),d0
 	move.w	BlockShift(a4),d2
 	subq.w	#5,d2
+	move.l	TotalBlocks(a4),d1
+	lsl.l	d2,d1
+	lsr.l	d2,d1
+	cmp.l	TotalBlocks(a4),d1
+	beq.s	exa_key
+
+	move.l	d0,d4
+	sub.l	a2,a2			;blocks before the cluster
+	move.l	8(a5),a0		;&XLock
+	bsr	DirBlock
+	bra.s	exa_onext
+exa_oclust:
+	move.l	d4,d1
+	sub.l	d0,d1
+	cmp.l	ClusterBlocks(a4),d1
+	bcs.s	exa_oinside
+	add.l	ClusterBlocks(a4),a2
+	bsr.s	exa_ncluster
+exa_onext:
+	tst.l	d0
+	bne.s	exa_oclust
+	bra.s	exa_nokey		;FAT not readable
+exa_oinside:
+	move.l	a2,d0
+	add.l	d1,d0
+exa_key:
 	lsl.l	d2,d0
 	move.w	EXA_LASTKEY+4(a5),d1
 	lsr.w	#5,d1			;/= MSDE_Sizeof
 	or.w	d1,d0
 	move.l	24(a5),a1		;&ExAllControl
-	move.l	d3,(a1)			;EAC_Entries
 	move.l	d0,EAC_LastKey(a1)	;..do go on here..
 	moveq.l	#TRUE,d0		;..later
 	bra.s	exa_end
@@ -13257,6 +13320,9 @@ exa_badtype:
 exa_nodir:
 	move.w	#212,d1			;"not a dir"
 	bra.s	exa_done
+exa_nokey:
+	move.w	ErrorNum(a4),d1
+	bne.s	exa_done
 exa_dirend:
 	move.w	#232,d1			;"all done"
 exa_done:
