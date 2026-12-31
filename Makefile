@@ -261,7 +261,7 @@ test-integration:
 	$(call it_run,)
 # the stress_ scenarios on disks; stress_fat12 (floppy) with test-integration IT="--scenario stress_fat12"
 test-stress:
-	$(call it_run,--scenario stress_fat16 --scenario stress_fat32)
+	$(call it_run,--scenario stress_fat16 --scenario stress_fat32 --scenario stress_exfat)
 else
 
 # Files: Driver
@@ -698,7 +698,7 @@ help:
 	@echo "  check-test-deps  - Report what the test suites need and what is missing"
 	@echo "  lint             - ruff check and format check of the tracked Python files"
 	@echo "  test-integration - WinUAE integration suite (IT_OS=aros picks OSes, IT= passes options)"
-	@echo "  test-stress      - FileSystemStressTest on FAT16 and FAT32 disks in WinUAE (IT_OS as above)"
+	@echo "  test-stress      - FileSystemStressTest on FAT16, FAT32 and exFAT disks in WinUAE (IT_OS as above)"
 	@echo "  smoke            - Build build/tools/smoke for the integration suite"
 	@echo "  noreq            - Build build/tools/noreq for the integration suite"
 	@echo "  nodisk           - Build build/tools/nodisk for the integration suite"

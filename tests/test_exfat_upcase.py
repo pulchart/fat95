@@ -14,7 +14,7 @@ NAMES = 0x40000
 
 
 def escaped(text):
-    """Amiga text of a name: Latin-1 bytes, % escapes for the other units."""
+    """Amiga text of a name: Latin-1 bytes, ^ escapes (the default) for the other units."""
     digits = "0123456789ABCDEFGHIJKLMNOPQRSTUV"
     out = ""
     for char in text:
@@ -22,10 +22,10 @@ def escaped(text):
         if cp < 0x100:
             out += char
         elif cp < 0x800:
-            out += "%" + digits[8 | cp >> 10] + digits[cp >> 5 & 31] + digits[cp & 31]
+            out += "^" + digits[8 | cp >> 10] + digits[cp >> 5 & 31] + digits[cp & 31]
         else:
             out += (
-                "%"
+                "^"
                 + digits[12 | cp >> 14]
                 + digits[cp >> 9 & 31]
                 + digits[cp >> 4 & 31]

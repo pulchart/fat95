@@ -1,6 +1,6 @@
 #!/usr/bin/env python3
 """fat95 under AmigaOS and AROS in WinUAE (A1200 or A600): PC floppies through
-mfm.device and IDE disks with FAT partitions.
+mfm.device and IDE disks with FAT and exFAT partitions.
 
     run.py --os NAME [--config FILE] [--scenario NAME ...] [--work DIR]
     run.py --list
@@ -18,6 +18,7 @@ when every scenario passes.
 import argparse
 import contextlib
 import hashlib
+import importlib.util
 import os
 import shutil
 import subprocess
@@ -162,9 +163,14 @@ def prepare(cfg, osc, work, stress):
     return ["filesystem2=rw,Boot:Boot:%s,10" % sysdir]
 
 
-def fat_volume(path, fs, sectors, payload):
-    """A FAT volume image (mtools) with payload.bin on it."""
+def fat_volume(path, fs, sectors, payload, cluster=None):
+    """A FAT volume image (mtools) with payload.bin on it, or an empty exFAT one."""
     path.unlink(missing_ok=True)
+    if fs == "exfat":
+        with path.open("wb") as f:
+            f.truncate(sectors * 512)
+        sh("mkfs.exfat", "-L", "EXFAT", *(["-c", cluster] if cluster else []), path)
+        return
     bits = fs[3:]
     extra = ["-s", "1"] if bits == "32" else []
     sh("mkfs.fat", "-C", "-F", bits, *extra, "-n", fs.upper(), path, sectors // 2)
@@ -191,6 +197,7 @@ def medium(d, sc, payload, cfg, osc):
             dict(device="mfm.device", unit=1, highcyl=79, surfaces=2, bpt=9, dostype="0x46415400"),
         )
     fs, mbrtype, sectors = sc["layout"]
+    cluster = sc.get("cluster")
     hdf = d / "disk.hdf"
     if mbrtype == "rdb":  # fat95 in the RDB; the OS mounts FA0 itself
         transfer = ["max_transfer=%d" % osc["max_transfer"]] if "max_transfer" in osc else []
@@ -203,7 +210,7 @@ def medium(d, sc, payload, cfg, osc):
         cyl_blks = int(info.split("cyl_blks=")[1].split()[0])
         start, blocks = int(part[3]) * cyl_blks, int(part[5])
         vol = d / "part.img"
-        fat_volume(vol, fs, blocks, payload)
+        fat_volume(vol, fs, blocks, payload, cluster)
         sh(
             "dd",
             "if=%s" % vol,
@@ -216,7 +223,7 @@ def medium(d, sc, payload, cfg, osc):
         vol.unlink()
         return hdf, start, None
     if mbrtype is None:  # superfloppy: the volume starts at block 0
-        fat_volume(hdf, fs, sectors, payload)
+        fat_volume(hdf, fs, sectors, payload, cluster)
         # an unpartitioned medium is as large as the mountlist says
         return hdf, 0, dict(highcyl=sectors - 1, surfaces=1, bpt=1, dostype="0x464154FF")
     with hdf.open("wb") as f:
@@ -226,7 +233,7 @@ def medium(d, sc, payload, cfg, osc):
         ["sfdisk", "-q", str(hdf)], input=table, text=True, check=True, capture_output=True
     )
     part = d / "part.img"
-    fat_volume(part, fs, sectors, payload)
+    fat_volume(part, fs, sectors, payload, cluster)
     sh("dd", "if=%s" % part, "of=%s" % hdf, "bs=1M", "seek=%d" % (PART_START // 2048), "conv=notrunc,sparse",
        "status=none")  # fmt: skip
     part.unlink()
@@ -279,11 +286,16 @@ class Result:
 
     def image_free(self):
         """Free clusters on the image, None when fsck finds errors."""
-        part = self.d / "check.img"
-        sh("dd", "if=%s" % self.image, "of=%s" % part, "bs=1M", "skip=%d" % (self.start * 512),
-           "iflag=skip_bytes", "conv=sparse", "status=none")  # fmt: skip
-        r = subprocess.run(["fsck.fat", "-n", "-v", str(part)], capture_output=True, text=True)
-        part.unlink()
+        with self.partition().open("rb") as f:
+            exfat = f.read(11)[3:] == b"EXFAT   "
+        if exfat:
+            if not self.fsck_exfat():
+                return None
+            with self._exfat() as v:
+                return v.free_clusters()
+        r = subprocess.run(
+            ["fsck.fat", "-n", "-v", str(self.partition())], capture_output=True, text=True
+        )
         if r.returncode:
             return None
         used, total = r.stdout.rsplit(" clusters", 1)[0].rsplit(" ", 1)[1].split("/")
@@ -315,6 +327,55 @@ class Result:
         r = subprocess.run(["mcopy", "-n", "-i", "%s@@%d" % (self.image, self.start * 512), "::" + name, "-"],
                            capture_output=True, env=dict(os.environ, MTOOLS_SKIP_CHECK="1"))  # fmt: skip
         return r.stdout if r.returncode == 0 else None
+
+    def partition(self):
+        part = self.d / "check.img"
+        if not part.exists():
+            sh("dd", "if=%s" % self.image, "of=%s" % part, "bs=1M", "skip=%d" % (self.start * 512),
+               "iflag=skip_bytes", "conv=sparse", "status=none")  # fmt: skip
+        return part
+
+    def fsck_exfat(self):
+        return (
+            subprocess.run(
+                ["fsck.exfat", "-n", str(self.partition())], capture_output=True
+            ).returncode
+            == 0
+        )
+
+    def _exfat(self):
+        """The volume through the exFAT image reader of the unit tests."""
+        spec = importlib.util.spec_from_file_location("exfat_image", ROOT / "tests/exfat_image.py")
+        mod = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(mod)
+        return mod.ExFat(self.partition())
+
+    def _exfat_entry(self, v, name):
+        return next((e for e in v.listdir(None) if e.name.lower() == name.lower()), None)
+
+    def exfat_size(self, name):
+        try:
+            with self._exfat() as v:
+                e = self._exfat_entry(v, name)
+                return e.size if e else None
+        except Exception:
+            return None
+
+    def exfat_tail(self, name, n=65536):
+        """The last n bytes of a root file, read through its cluster chain."""
+        try:
+            with self._exfat() as v:
+                e = self._exfat_entry(v, name)
+                chain = v.chain(e.first, e.size, contiguous=e.contiguous)
+                data, want = b"", min(n, e.size)
+                for i in range(len(chain) - 1, -1, -1):
+                    used = min(v.cluster_size, e.size - i * v.cluster_size)
+                    data = v.read_cluster(chain[i])[:used] + data
+                    if len(data) >= want:
+                        return data[-want:]
+        except Exception:
+            return None
+        return None
 
 
 def pointer(img):
