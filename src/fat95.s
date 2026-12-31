@@ -9041,12 +9041,11 @@ lob_sd1:
 	bne.s	lob_readentry
 	move.l	LOB_NAME(a5),a6
 	bsr	ExWantedHash
+	bra	lob_readx
 
 lob_readentry:
 	move.l	a2,-(sp)
 	pea	LOB_FROM(a5)
-	cmp.w	#-2,FATType(a4)
-	beq	lob_readx
 	bsr	ReadWanted
 lob_entry:
 	addq.w	#8,sp
@@ -9082,24 +9081,6 @@ lob_move:
 	addq.l	#8,sp
 	bra.s	lob_check
 
-; exFAT entry: exFAT dirs are not densified
-lob_readx:
-	move.w	WantedLen(a4),ExOnlyLen(a4)
-	bsr	ReadXMSDEx
-	clr.w	ExOnlyLen(a4)
-	addq.w	#8,sp
-	tst.w	d0
-	beq	lob_xend
-	move.b	(a2),d0
-	beq	lob_done		;end of dir
-	cmp.b	#MSDEB_DELETED,d0
-	beq	lob_nomatch
-	bra	lob_checkX
-lob_xend:
-	tst.l	LOB_FROM(a5)
-	bne	lob_ready		;read error
-	bra	lob_done		;end of a dir without an unused entry
-
 lob_isopt:
 	move.l	LOB_FROM(a5),LOB_TO(a5)
 	move.w	LOB_FROM+4(a5),LOB_TO+4(a5)
@@ -9111,7 +9092,7 @@ lob_isopt:
 NameMatch	macro
 lob_check\1:
 	btst	#3,MSDE_Flags(a2)
-	bne.w	lob_nomatch		;ignore disk name
+	bne.w	lob_nomatch\1		;ignore disk name
 
 	lea	XMSDE_FullName(a2),a0	;&long name..
 	move.b	(a0),d2
@@ -9199,7 +9180,9 @@ lob_chit:
 
 	move.l	d3,a1
 	bsr	CloseXLock
-	bra.s	lob_nomatch		;..this one
+	cmp.w	#-2,FATType(a4)
+	bne.s	lob_nomatch		;..this one
+	bra	lob_nomatchX
 
 lob_parent:
 	move.l	LOB_DIRXL(a5),a0
@@ -9480,11 +9463,34 @@ lex_badname:
 	move.w	#210,ErrorNum(a4)	;invalid component name
 	bra	lob_ready
 
-;- - exFAT name compare through the volume's up-case table
+;- - scan an exFAT dir, which is not densified  - - - - - -
 
+lob_nomatchX:
+	tst.l	LOB_FROM(a5)
+	beq	lob_done
+lob_readx:
+	move.l	a2,-(sp)
+	pea	LOB_FROM(a5)
+	move.w	WantedLen(a4),ExOnlyLen(a4)
+	bsr	ReadXMSDEx
+	clr.w	ExOnlyLen(a4)
+	addq.w	#8,sp
+	tst.w	d0
+	beq	lob_xend
+	move.b	(a2),d0
+	beq	lob_done		;end of dir
+	cmp.b	#MSDEB_DELETED,d0
+	beq	lob_nomatchX
+	bra	lob_checkX
+lob_xend:
+	tst.l	LOB_FROM(a5)
+	bne	lob_ready		;read error
+	bra	lob_done		;end of a dir without an unused entry
+
+;	name compare through the volume's up-case table
 	NameMatch X
 lob_oldstyleX:
-	bra	lob_oldstyle
+	bra	lob_nomatchX		;exFAT has no short names
 lob_chitX:
 	bra	lob_chit
 
@@ -13703,7 +13709,7 @@ rf_c16next:
 
 rf_count:
 	move.l	d2,d0
-	bsr	GetFATEntry		;scan FAT..
+	bsr	NextFATCluster		;scan FAT..
 	tst.l	d0
 	bne.s	rf_cnext
 
@@ -14743,10 +14749,36 @@ GetFATEntry:
 
 	move.l	d0,a0			;&FAT
 	move.w	FATType(a4),d0
-	beq.s	gfe_12bit
-	bpl.s	gfe_16bit
+	bgt	gfe_16bit
 	addq.w	#1,d0
-	bne	gfe_exfat
+	beq	gfe_32bit
+	bmi	gfe_exfat
+	bra	gfe_12bit
+
+NextCluster:
+	move.l	d0,d1			;FAT Index
+	move.l	FATBuffer(a4),d0
+	beq	gfe_error
+
+	move.l	d0,a0			;&FAT
+	move.w	FATType(a4),d0
+	addq.w	#1,d0
+	beq	gfe_32bit
+	lsr.w	#1,d0			;2 = FAT16, 1 = FAT12, -1 = exFAT
+	bcc	gfe_16bit
+	beq	gfe_12bit
+	move.l	d1,d0
+	bra	NextClusterEx
+
+NextFATCluster:				;GetFATEntry for FAT volumes only
+	move.l	d0,d1			;FAT Index
+	move.l	FATBuffer(a4),d0
+	beq	gfe_err1
+
+	move.l	d0,a0			;&FAT
+	tst.w	FATType(a4)
+	beq	gfe_12bit
+	bpl	gfe_16bit
 gfe_32bit:
 	FATEntry32
 	and.b	#$0f,d0			;only 28bit are actually used
@@ -14787,20 +14819,6 @@ gfe_special:
 	or.l	d1,d0			;Cluster # with special meaning
 gfe_end:
 	rts
-
-NextCluster:
-	move.l	d0,d1			;FAT Index
-	move.l	FATBuffer(a4),d0
-	beq	gfe_error
-
-	move.l	d0,a0			;&FAT
-	move.w	FATType(a4),d0
-	beq	gfe_12bit
-	bpl	gfe_16bit
-	addq.w	#1,d0
-	beq	gfe_32bit		;FAT32
-	move.l	d1,d0
-	bra	NextClusterEx		;exFAT
 
 gfe_error:
 	bsr	LatchWriteFault		;never let stale disk-full status mask FAT failure
@@ -14933,6 +14951,9 @@ exr_zero:
 ; d0 -> BOOL success
 
 PutFATEntry:
+	cmp.w	#-2,FATType(a4)
+	beq	pfe_exfat
+PutFATEntryF:				;PutFATEntry for FAT volumes only
 	move.l	d2,-(sp)
 	bsr	CheckWriteMedia
 	bne.w	pfe_error
@@ -14945,9 +14966,6 @@ PutFATEntry:
 	move.w	FATType(a4),d0
 	beq.s	pfe_12bit
 	bpl.s	pfe_16bit
-	addq.w	#1,d0
-	bne	pfe_exfat
-
 	move.l	d1,d0
 	moveq.l	#-1,d1
 	bsr	MoveFATWindow		;32bit entries
@@ -14963,9 +14981,14 @@ PutFATEntry:
 	bra.s	pfe_ok
 
 pfe_exfat:
-	move.l	d1,d0
+	move.l	d2,-(sp)
+	bsr	CheckWriteMedia
+	bne	pfe_error
+	move.l	d1,d2
+	tst.l	FATBuffer(a4)
+	beq	pfe_error
 	moveq.l	#-1,d1
-	bsr	MoveFATWindow		;32bit entries
+	bsr	MoveFATWindow
 	tst.l	d0
 	beq	pfe_error
 	move.l	d0,a0
@@ -15081,16 +15104,15 @@ xch_loop:
 	moveq.l	#2,d2			;..then 2 ~ pred-1..
 xch_2:
 	move.l	d2,d0
-	bsr	GetFATEntry
+	bsr	NextFATCluster
 	cmp.l	#FAT_READ_ERROR,d0
 	beq.s	xch_scanfail
 	tst.l	d0			;..for free Clusters
 	bne.s	xch_loop
 
-xch_found:
 	move.l	d2,d0
 	moveq.l	#-1,d1
-	bsr	PutFATEntry		;found Cluster = "end of chain"
+	bsr	PutFATEntryF		;found Cluster = "end of chain"
 	tst.l	d0
 	beq.s	xch_scanfail
 	move.l	d2,NextFreeCluster(a4)
@@ -15099,7 +15121,7 @@ xch_found:
 	ble.s	xch_end			;if predictor valid,..
 
 	move.l	d2,d1
-	bsr	PutFATEntry		;..append there
+	bsr	PutFATEntryF		;..append there
 	tst.l	d0
 	beq.w	xch_readfail		;new cluster remains allocated on link failure
 xch_end:
@@ -15132,7 +15154,18 @@ xch_xnew:
 	tst.l	d0
 	bmi	xch_xfail
 	move.l	d0,d2
-	bra	xch_found
+	moveq.l	#-1,d1
+	bsr	PutFATEntry		;found cluster = "end of chain"
+	tst.l	d0
+	beq	xch_scanfail
+	move.l	d2,NextFreeCluster(a4)
+	move.l	d4,d0
+	ble	xch_end			;no predictor
+	move.l	d2,d1
+	bsr	PutFATEntry		;..append there
+	tst.l	d0
+	beq	xch_readfail
+	bra	xch_end
 xch_xfail:
 	cmp.l	#-2,d0
 	beq	xch_scanfail		;read error
@@ -15739,7 +15772,7 @@ sfp_loop:
 	ble.s	sfp_error		;Cluster chain too short  for target position
 
 	move.l	d0,d5
-	bsr	NextCluster
+	bsr	NextFATCluster
 sfp_next:
 	subq.l	#1,d3
 	bcc.s	sfp_loop
