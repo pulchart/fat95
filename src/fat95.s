@@ -9860,6 +9860,7 @@ MSDate2Str:
 
 ;--- write standard dir entry ------------------------------
 ; a0 <- &XMSDE
+; d0 -> BOOL
 
 WriteMSDE:
 	cmp.w	#-2,FATType(a4)
@@ -9868,7 +9869,7 @@ WriteMSDEFat:
 	move.l	a2,-(sp)
 	move.l	a0,a2			;&XMSDE
 	move.l	XMSDE_Key(a2),d0
-	beq.s	wms_end
+	beq.s	wms_ok
 
 	bsr	ReadDirBlock
 	tst.l	d0
@@ -9879,6 +9880,8 @@ WriteMSDEFat:
 	move.l	d0,a1
 	add.w	XMSDE_Offset(a2),a1
 	bsr	RCopyMSDE
+wms_ok:
+	moveq.l	#TRUE,d0
 wms_end:
 	move.l	(sp)+,a2
 	rts
@@ -13442,6 +13445,7 @@ SetOwner:
 ; <- struct XLock *xl, LONG mode;
 ; mode: 0 = read, 1 = write, 2 = Init of a new entry, 3 = Init keeping the
 ; long name or exFAT set on disk
+; -> BOOL ok, for modes 0 and 1
 
 TouchXLock:
 	link.w	a5,#-DS_Sizeof
@@ -13453,6 +13457,9 @@ TouchXLock:
 	addq.l	#8,sp
 	swap	d0			;time << 16 + date
 	move.l	8(a5),a0		;&XLock
+	move.l	XL_Volume(a0),d1
+	cmp.l	VolumeNode(a4),d1
+	bne	txl_gone		;never write to another card
 	add.w	#XL_MSDE,a0		;&ExtMSDirEntry
 	tst.l	XL_Parent-XL_MSDE(a0)
 	beq.s	txl_root		;special case root dir
@@ -13486,15 +13493,22 @@ txl_end:
 
 txl_read:
 	cmp.w	MSDE_ADate(a0),d0
-	beq.s	txl_end			;already set
+	beq.s	txl_ok			;already set
 
 	btst	#1,CmdFlags(a4)
-	beq.s	txl_end			;user does not want that
+	beq.s	txl_ok			;user does not want that
 
 	moveq.l	#ID_VALIDATED,d1
 	cmp.l	DiskState(a4),d1
 	beq.s	txl_update
+txl_ok:
+	moveq.l	#TRUE,d0
 	bra.s	txl_end			;read only Disk, no error
+
+txl_gone:
+	move.w	#218,ErrorNum(a4)	;not mounted
+	moveq.l	#FALSE,d0
+	bra.s	txl_end
 
 txl_all:
 	clr.l	-(sp)
@@ -13506,10 +13520,10 @@ txl_all:
 txl_root:
 	move.l	12(a5),d1		;mode
 	subq.l	#1,d1
-	bne.s	txl_end
+	bne.s	txl_ok
 
 	move.l	d0,MSDE_Time(a0)	;set root date internally only
-	bra.s	txl_end
+	bra.s	txl_ok
 
 txl_exfat:
 	tst.l	d2
@@ -15392,8 +15406,8 @@ of_xfree:
 ; -> BOOL ok or &Global_Vars;
 
 CloseFile:
-	move.l	a2,-(sp)
-	move.l	8(sp),a2		;&FileHandleExtension
+	movem.l	d2/a2,-(sp)
+	move.l	12(sp),a2		;&FileHandleExtension
 	move.l	a2,d0
 	beq.s	cf_debug		;secret feature!!!
 
@@ -15403,6 +15417,19 @@ CloseFile:
 	move.l	XFH_XLock(a2),-(sp)
 	bsr	TouchXLock		;..and write dir entry
 	addq.l	#8,sp
+	moveq.l	#TRUE,d2
+	tst.l	d0
+	bne.s	cf_written
+	tst.w	XFH_Changed(a2)
+	beq.s	cf_read			;an access date is not worth an error
+	moveq.l	#FALSE,d2
+	cmp.w	#218,ErrorNum(a4)
+	beq.s	cf_written
+	bsr	LatchWriteFault		;size and clusters do not match the entry
+	bra.s	cf_written
+cf_read:
+	clr.w	ErrorNum(a4)
+cf_written:
 	move.l	XFH_XLock(a2),a1
 	bsr	CloseXLock
 	ifd	RECORDLOCKING
@@ -15417,9 +15444,9 @@ cf_norec:
 	move.l	a2,a1
 	CALLEXEC FreeMem
 	subq.l	#1,NumLocks(a4)		;1 less Lock
-	moveq.l	#TRUE,d0
+	move.l	d2,d0
 cf_end:
-	move.l	(sp)+,a2
+	movem.l	(sp)+,d2/a2
 	rts
 
 cf_debug:
