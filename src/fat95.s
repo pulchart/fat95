@@ -7654,6 +7654,7 @@ PartResName2:
 GetDiskParams:
 	link.w	a5,#0			;no stack locals
 	movem.l	d2-d7/a2,-(sp)
+	clr.w	SeekCount(a4)
 
 ;- - general check - - - - - - - - - - - - - - - - - - - - -
 
@@ -15204,6 +15205,7 @@ xch_xfail:
 
 FreeChain:
 	movem.l	d2-d5/a2,-(sp)
+	clr.w	SeekCount(a4)
 	cmp.w	#-2,FATType(a4)
 	seq	d5			;exFAT: bitmap too
 	move.l	d0,d2
@@ -15767,50 +15769,175 @@ sfp_seek:
 	move.l	d0,d3			;..and in Clusters
 	move.l	d2,d0
 	lsr.l	d1,d0
-	sub.l	d0,d3			;target distance in Clusters
+	cmp.l	d0,d3
 	beq.s	sfp_found		;already there
-	bcs.s	sfp_back		;off file beginning or..
 
-	tst.l	XFH_Cluster(a0)
-	ble.s	sfp_back		;was the end, another handle wrote on
-	move.l	XFH_Cluster(a0),d0	;..current Cluster
-	bra.s	sfp_mount
-sfp_back:
-	add.l	d0,d3
-	moveq.l	#0,d0
-	tst.w	FATType(a4)
-	bpl.s	sfp_1
-
-	move.w	XL_MSDE+MSDE_1H(a1),d0
-	swap	d0
-sfp_1:
-	move.w	XL_MSDE+MSDE_1L(a1),d0
-sfp_mount:
 	move.l	VolumeNode(a4),d1
 	cmp.l	XL_Volume(a1),d1
-	beq.s	sfp_next		;OK, Disk inserted
+	beq.s	sfp_mounted		;OK, Disk inserted
 
 	move.w	#218,ErrorNum(a4)	;no,..
 	bra.s	sfp_fail		;..FAT unavailable
-
-sfp_loop:
-	tst.l	d0
-	ble.s	sfp_error		;Cluster chain too short  for target position
-
+sfp_mounted:
+	move.l	d3,d1
+	bsr	SeekChain
+	beq.s	sfp_error		;Cluster chain too short for target position
 	move.l	d0,d5
-	bsr	NextFATCluster
-sfp_next:
-	subq.l	#1,d3
-	bcc.s	sfp_loop
-
 	move.l	20(sp),a0
-	move.l	d0,XFH_Cluster(a0)
 sfp_found:
 	move.l	d4,XFH_CurrentPos(a0)
 	move.l	d5,d0
 	bsr	UpdateFileChain
 	move.l	d2,d0			;return old Position
 	bra.s	sfp_end
+
+;--- go to a cluster of a file by its index ----------------
+; The chain leads forward only. SeekMarks holds clusters of the file last
+; sought in, 1 << SeekShift apart, and the walk starts at the nearest one
+; or at the cluster of the handle. Only walks from the beginning or from a
+; mark set new ones. Freeing any chain drops the marks.
+; a0 <- &FileHandleExtension; d0 <- index of XFH_Cluster
+; d1 <- index wanted, goes to XFH_Cluster
+; d0 -> previous cluster or -1; d1 -> FALSE "chain too short", also in Z
+
+SEEK_MARKS	= 32
+SEEK_SHIFT	= 6			;log2 of the first distance
+
+SeekChain:
+	movem.l	d2-d7/a0/a2-a3,-(sp)
+	move.l	d0,d5
+	move.l	d1,d3
+	sub.l	a3,a3			;no marks
+	move.l	XFH_Cluster(a0),d4
+	ble.s	skc_begin		;was the end, another handle wrote on
+	sub.l	d0,d1
+	bcs.s	skc_begin
+	moveq.l	#1<<SEEK_SHIFT,d0
+	cmp.l	d0,d1
+	bls	skc_walk		;a short way
+	tst.l	d5
+	bne.s	skc_file
+skc_begin:
+	moveq.l	#0,d4
+skc_file:
+	move.l	XFH_XLock(a0),a0
+	bsr	FirstCluster
+	cmp.l	SeekFirst(a4),d0
+	bne.s	skc_new
+	tst.w	SeekCount(a4)
+	bne.s	skc_known
+skc_new:
+	move.l	d0,SeekFirst(a4)
+	clr.w	SeekCount(a4)
+	move.w	#SEEK_SHIFT,SeekShift(a4)
+skc_known:
+	tst.l	d4
+	bne.s	skc_from
+	move.l	d0,d4			;from the beginning
+	moveq.l	#0,d5
+	lea	SeekMarks(a4),a3
+skc_from:
+	move.w	SeekShift(a4),d2
+skc_fit:
+	move.l	d3,d0
+	lsr.l	d2,d0			;marks up to the target
+	moveq.l	#SEEK_MARKS,d1
+	cmp.l	d1,d0
+	bls.s	skc_near
+
+	move.w	SeekCount(a4),d1	;too many: keep every other one
+	lsr.w	#1,d1
+	move.w	d1,SeekCount(a4)
+	lea	SeekMarks(a4),a0
+	move.l	a0,a1
+	bra.s	skc_pnext
+skc_pack:
+	addq.l	#4,a1
+	move.l	(a1)+,(a0)+
+skc_pnext:
+	dbf	d1,skc_pack
+	addq.w	#1,d2
+	bra.s	skc_fit
+
+skc_near:
+	move.w	d2,SeekShift(a4)
+	moveq.l	#0,d1
+	move.w	SeekCount(a4),d1
+	cmp.l	d1,d0
+	bcc.s	skc_mark
+	move.l	d0,d1
+skc_mark:
+	move.l	d1,d0
+	lsl.l	d2,d0			;index of the last mark before the target
+	cmp.l	d5,d0
+	bls.s	skc_walk		;not nearer
+	move.l	d0,d5
+	lsl.l	#2,d1
+	lea	SeekMarks(a4),a3
+	move.l	-4(a3,d1.l),d4
+skc_walk:
+	lea	NextFATCluster(pc),a2
+	cmp.w	#-2,FATType(a4)
+	bne.s	skc_go
+	lea	NextCluster(pc),a2
+skc_go:
+	move.l	d4,d0
+	moveq.l	#-1,d7
+
+skc_part:				;walk to the next new mark or the target
+	move.l	d3,d6
+	moveq.l	#0,d4
+	move.l	a3,d1
+	beq.s	skc_steps		;set no marks
+	moveq.l	#0,d1
+	move.w	SeekCount(a4),d1
+	cmp.w	#SEEK_MARKS,d1
+	bcc.s	skc_steps
+	addq.l	#1,d1
+	lsl.l	d2,d1
+	cmp.l	d1,d3
+	bcs.s	skc_steps		;behind the target
+	cmp.l	d5,d1
+	bcs.s	skc_steps		;passed without a mark
+	move.l	d1,d6
+	moveq.l	#1,d4
+skc_steps:
+	sub.l	d5,d6
+	add.l	d6,d5
+	tst.l	d6
+	beq.s	skc_there
+skc_loop:
+	tst.l	d0
+	ble.s	skc_short
+	move.l	d0,d7
+	jsr	(a2)
+	subq.l	#1,d6
+	bne.s	skc_loop
+skc_there:
+	tst.w	d4
+	beq.s	skc_done
+	tst.l	d0
+	ble.s	skc_ended
+	move.w	SeekCount(a4),d1
+	addq.w	#1,SeekCount(a4)
+	lsl.w	#2,d1
+	move.l	d0,(a3,d1.w)
+	cmp.l	d3,d5
+	bne.s	skc_part
+skc_done:
+	move.l	24(sp),a0
+	move.l	d0,XFH_Cluster(a0)
+	move.l	d7,d0
+	moveq.l	#TRUE,d1
+skc_end:
+	movem.l	(sp)+,d2-d7/a0/a2-a3
+	rts
+skc_ended:
+	cmp.l	d3,d5
+	beq.s	skc_done		;the end of the file
+skc_short:
+	moveq.l	#FALSE,d1
+	bra.s	skc_end
 
 ;--- update append pointer ---------------------------------
 ; d0 <- previous Cluster #
@@ -15952,28 +16079,13 @@ sfe_inside:
 	tst.b	XL_MSDE+MSDE_unused1(a3)
 	bne	sfe_contig
 
-	sub.l	d0,d6			;steps to the target cluster
+	cmp.l	d0,d6
 	beq	sfe_found
-	bcs	sfe_back
-	tst.l	XFH_Cluster(a2)
-	ble	sfe_back		;was the end, another handle wrote on
-	move.l	XFH_Cluster(a2),d0
-	bra	sfe_walk
-sfe_back:
-	add.l	d0,d6			;steps from the beginning
-	move.l	d3,d0
-sfe_walk:
-	subq.l	#1,d6
-	bcs	sfe_set
-sfe_loop:
-	tst.l	d0
-	ble	sfe_error		;chain too short for the position
+	move.l	d6,d1
+	move.l	a2,a0
+	bsr	SeekChain
+	beq	sfe_error		;chain too short for the position
 	move.l	d0,d7
-	bsr	NextCluster
-	subq.l	#1,d6
-	bcc	sfe_loop
-sfe_set:
-	move.l	d0,XFH_Cluster(a2)
 	bra	sfe_found
 
 sfe_contig:
@@ -18465,6 +18577,7 @@ se_end:
 ScanDisk:
 	ZCLRL_INIT d0
 	ZCLRL	ReadFailures(a4),d0	;this check owns its read-error result
+	ZCLRW	SeekCount(a4),d0	;repairs cut chains
 	move.w	#1,ScanActive(a4)
 	ZCLRW	CheckComplete(a4),d0
 	link.w	a5,#SD_STRINGBUF
