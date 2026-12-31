@@ -4296,6 +4296,29 @@ rcm_loop:
 	move.l	d0,(a1)			;..FSize longword
 	rts
 
+;--- first block of a dir ----------------------------------
+; !attention! preserve a1
+; a0 <- &XLock;
+; d0 -> Block # or 0: an exFAT dir without clusters
+
+DirBlock:
+	moveq.l	#0,d0
+	tst.w	FATType(a4)
+	bpl.s	dbl_low
+
+	move.w	XL_MSDE+MSDE_1H(a0),d0
+	swap	d0
+dbl_low:
+	move.w	XL_MSDE+MSDE_1L(a0),d0
+	tst.l	d0
+	bne.s	Cluster2Block
+
+	cmp.w	#-2,FATType(a4)
+	bne.s	Cluster2Block		;0 = root dir
+	tst.l	XL_Parent(a0)
+	beq.s	Cluster2Block
+	rts
+
 ;--- Cluster # -> Block # ----------------------------------
 ; !attention! preserve a1
 ; d0 <- Cluster #;
@@ -7696,6 +7719,8 @@ gdp_bootfound:
 	bne	gdp_notexfat
 	btst	#6,CmdFlags(a4)		;word bit 14 = "e" option
 	beq	gdp_ndos		;exFAT is off
+	cmp.b	#1,105(a0)
+	bne	gdp_ndos		;only revision 1.xx is known
 	or.w	#8,d3			;"Boot block OK"
 	bra	gdp_exfat
 gdp_notexfat:
@@ -7921,6 +7946,7 @@ gdp_fake:
 ; the cluster heap, so Cluster2Block works unchanged.
 
 gdp_exfat:
+	clr.w	ExActiveFat(a4)
 	moveq.l	#0,d1
 	move.b	108(a0),d1
 	moveq.l	#1,d2
@@ -7945,6 +7971,7 @@ gdp_exfat:
 	btst	#0,106(a0)
 	beq	gdp_ex1
 	add.l	d1,d0			;TexFAT: 2. FAT is the active one
+	addq.w	#1,ExActiveFat(a4)
 gdp_ex1:
 	move.l	d0,FATStartL(a4)
 
@@ -8731,8 +8758,10 @@ xlo_loop:
 	cmp.w	XMSDE_Offset(a0),d0
 	beq.s	xlo_found		;XLock already present
 xlo_1:
-	tst.w	FATType(a4)
+	move.w	FATType(a4),d0
 	bpl.s	xlo_2
+	addq.w	#2,d0
+	beq.s	xlo_loop		;exFAT dirs have no links
 
 	move.w	XL_MSDE+MSDE_1H(a2),d0
 	cmp.w	MSDE_1H(a0),d0
@@ -8948,8 +8977,7 @@ lob_sd1:
 	and.b	XL_MSDE+MSDE_Flags(a0),d0
 	beq.w	lob_wrongtype		;file instead of dir??
 
-	bsr	FirstCluster
-	bsr	Cluster2Block
+	bsr	DirBlock
 	move.l	d0,LOB_DIRBLOCK(a5)	;start of dir
 	move.l	d0,LOB_FROM(a5)
 	clr.w	LOB_FROM+4(a5)
@@ -9001,12 +9029,16 @@ lob_readx:
 	bsr	ReadXMSDEx
 	addq.w	#8,sp
 	tst.w	d0
-	beq	lob_ready		;read error
+	beq	lob_xend
 	move.b	(a2),d0
 	beq	lob_done		;end of dir
 	cmp.b	#MSDEB_DELETED,d0
 	beq	lob_nomatch
 	bra	lob_checkX
+lob_xend:
+	tst.l	LOB_FROM(a5)
+	bne	lob_ready		;read error
+	bra	lob_done		;end of a dir without an unused entry
 
 lob_isopt:
 	move.l	LOB_FROM(a5),LOB_TO(a5)
@@ -10023,20 +10055,13 @@ ExFindSlots:
 	movem.l	d2-d7/a2,-(sp)
 	move.l	32(sp),a0		;&XLock of the dir
 	move.l	36(sp),d7		;entries needed
-	move.l	RootCluster(a4),d0
-	tst.l	XL_Parent(a0)
-	beq	efs_1
-	moveq.l	#0,d0
-	move.w	XL_MSDE+MSDE_1H(a0),d0
-	swap	d0
-	move.w	XL_MSDE+MSDE_1L(a0),d0
-efs_1:
-	bsr	Cluster2Block
-	move.l	d0,d2
+	bsr	DirBlock
 	moveq.l	#0,d3
 	moveq.l	#0,d4
 	moveq.l	#0,d5
 	moveq.l	#0,d6			;length of the run so far
+	move.l	d0,d2
+	beq	efs_extend		;no cluster yet
 efs_loop:
 	move.l	d2,d0
 	bsr	ReadDirBlock
@@ -10061,6 +10086,7 @@ efs_next:
 	bsr	NextMSDE
 	tst.l	d2
 	bne	efs_loop
+efs_extend:
 	move.l	32(sp),-(sp)
 	bsr	ExtendDirEx		;no room left: enlarge the dir
 	addq.l	#4,sp
@@ -12574,8 +12600,7 @@ exn_1:
 	and.b	XL_MSDE+MSDE_Flags(a0),d0
 	beq.s	exn_nodir		;not a dir
 
-	bsr	FirstCluster
-	bsr	Cluster2Block
+	bsr	DirBlock
 	move.l	d0,EXN_DISKKEY(a5)	;Disk Block # of dir
 	clr.w	EXN_DISKKEY+4(a5)	;begin at 1. entry
 exn_read:
@@ -12843,8 +12868,7 @@ ExamineAll:
 	clr.l	EAC_LastKey(a1)
 	bra.s	exa_start
 exa_new:
-	bsr	FirstCluster
-	bsr	Cluster2Block
+	bsr	DirBlock
 	moveq.l	#0,d1			;begin at 1. entry
 exa_start:
 	move.l	d0,EXA_DISKKEY(a5)
@@ -14706,6 +14730,8 @@ ExClusters:
 	tst.l	d2
 	beq	exc_end
 	addq.l	#1,d0
+	bne	exc_end
+	subq.l	#1,d0
 exc_end:
 	movem.l	(sp)+,d2-d3
 	rts
@@ -17070,11 +17096,17 @@ sx_raise:
 	move.l	d6,d4			;dont pull the rug from under other accessors
 	move.l	d7,d5
 sx_known:
+	move.l	d5,d0
+	move.w	BlockShift(a4),d1
+	lsr.l	d1,d0
+	bne	sx_toobig		;2^32 blocks, more than any volume
 	move.l	d4,SX_NEWLO(a5)
 	move.l	d5,SX_NEWHI(a5)
 	move.l	d4,d0
 	move.l	d5,d1
 	bsr	ExClusters
+	cmp.l	LastCluster(a4),d0
+	bcc	sx_toobig		;more clusters than the volume has
 	move.l	d0,SX_CN(a5)
 	move.l	XL_MSDE+MSDE_FSize(a3),d0
 	move.l	XL_MSDE+XMSDE_SizeHi(a3),d1
@@ -17277,6 +17309,9 @@ sx_fileprot:
 	bsr	ExMayDo			;exFAT: the w bit of the own entry
 	beq	sx_rwok
 	move.w	#223,d0
+	bra	sx_error
+sx_toobig:
+	move.w	#221,d0
 	bra	sx_error
 sx_seekerr:
 	move.w	#219,d0
@@ -20375,7 +20410,8 @@ esc_end:
 ; and schedules the free cluster count.
 
 ExFatMount:
-	movem.l	d2-d3/a2,-(sp)
+	movem.l	d2-d4/a2,-(sp)
+	moveq.l	#0,d4			;no unknown entries
 	moveq.l	#0,d0
 	move.l	d0,ExBitmapClu(a4)
 	move.l	d0,ExBitmapLen(a4)
@@ -20399,12 +20435,23 @@ exm_loop:
 	beq	exm_bitmap
 	cmp.b	#$82,d0
 	beq	exm_upcase
+	cmp.b	#$83,d0
+	beq	exm_next
+	cmp.b	#$85,d0
+	beq	exm_next
+	and.b	#$e0,d0
+	cmp.b	#$80,d0
+	bne	exm_next
+	moveq.l	#1,d4			;an unknown critical entry
 exm_next:
 	bsr	NextMSDE
 	bra	exm_loop
 exm_bitmap:
-	btst	#0,1(a2)
-	bne	exm_next		;2. bitmap belongs to the 2. FAT
+	move.b	1(a2),d0
+	move.b	ExActiveFat+1(a4),d1
+	eor.b	d1,d0
+	btst	#0,d0
+	bne	exm_next		;belongs to the other FAT
 	ReadLE_L 20,a2,d0,d1
 	move.l	d0,ExBitmapClu(a4)
 	ReadLE_L 24,a2,d0,d1
@@ -20428,16 +20475,51 @@ exm_done:
 	move.l	d0,BackgroundData(a4)
 	move.l	d0,FreeClusters(a4)
 	move.l	d0,NextFreeCluster(a4)
-	tst.l	ExBitmapClu(a4)
+	tst.w	d4
+	bne	exm_nobitmap		;what it stands for could break
+	move.l	ExBitmapClu(a4),d2
 	beq	exm_nobitmap
+	move.l	ExBitmapLen(a4),d3
+	bsr	ExFragmented
+	tst.l	d0
+	bne	exm_nobitmap		;it is used as one piece
 	lea	ScanExBitmap(pc),a0
 	move.l	a0,BackgroundJob(a4)	;count free clusters when idle
 	bra	exm_end
 exm_nobitmap:
-	move.l	d0,BackgroundJob(a4)
+	clr.l	BackgroundJob(a4)
 	move.l	#ID_WRITE_PROT,DiskState(a4)
 exm_end:
-	movem.l	(sp)+,d2-d3/a2
+	movem.l	(sp)+,d2-d4/a2
+	rts
+
+; d2 <- first cluster, d3 <- length in bytes (both trashed);
+; d0 -> BOOL (a FAT entry points elsewhere than to the next cluster)
+
+ExFragmented:
+	subq.l	#1,d3
+	move.w	BlockShift(a4),d0
+	add.w	ClusterShift(a4),d0
+	lsr.l	d0,d3			;# links
+	bra	xfr_next
+xfr_loop:
+	move.l	d2,d0
+	bsr	GetFATEntry
+	addq.l	#1,d2
+	moveq.l	#2,d1
+	cmp.l	d1,d0
+	blt	xfr_step		;no link written: one piece
+	cmp.l	d2,d0
+	bne	xfr_yes
+xfr_step:
+	subq.l	#1,d3
+xfr_next:
+	tst.l	d3
+	bgt	xfr_loop
+	moveq.l	#0,d0
+	rts
+xfr_yes:
+	moveq.l	#1,d0
 	rts
 
 ;*** fat95's own exFAT entries ****************************
