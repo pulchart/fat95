@@ -29,7 +29,7 @@ Include tests with code changes. Describe each test in its docstring and refresh
 
 - A bug fix comes with a test that fails without it.
 - Verify, do not speculate. Show with a test or a measurement that something is a bug, and also that a rare case does no harm, before you leave it as it is.
-- Fix the cause, not the symptom, wherever that is possible, and fix it now instead of leaving it for later.
+- Fix the cause, not the symptom, wherever that is possible, and fix it now instead of leaving it for later. If the fix looks too large, try a small version before you ask.
 - Take the expected result from the FAT specification or from another system, such as `fsck.fat` and mtools, not from what the handler does.
 - A change in the packets, in mounting or in the installer also runs `make test-integration`.
 - Compare the speed with `tests/amifuse_bench.py`. A change that makes the 68000 or the 68020 slower needs a gain that is worth it.
