@@ -34,7 +34,7 @@ disk-full recovery and remounts. It also runs 18 bounded media-removal,
 replacement and write/flush-failure cases; restart cycles do not repeat these.
 `amifuse_format.py` formats FAT12, FAT16 and FAT32 images, then checks them with `fsck.fat` and compares the boot code with the stub (byte comparison needs nasm).
 
-`amifuse_fat_names.py` mounts FAT12, FAT16 and FAT32 images with long names outside the code page; it needs dosfstools and mtools.
+`amifuse_exfat.py` mounts exFAT images. `exfat_image.py` builds the images (mkfs.exfat plus a Python writer) and reads them back as the oracle; it needs exfatprogs. `amifuse_fat_names.py` mounts FAT12, FAT16 and FAT32 images with long names outside the code page; it needs dosfstools and mtools.
 
 `amifuse_full_dir.py` creates and renames objects in a directory whose last slot holds a locked entry, on FAT12, FAT16 and FAT32; it needs dosfstools and mtools.
 
