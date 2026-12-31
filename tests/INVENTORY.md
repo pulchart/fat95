@@ -278,6 +278,7 @@ Failed FAT access stops mutation and reports failure to file operations.
 | `test_free_chain_counts_only_the_successfully_freed_prefix` | A later read error retains prefix accounting without claiming rollback. |
 | `test_delete_keeps_object_metadata_after_failed_free` | FreeObj fails without clearing the file size, first cluster or append hint. |
 | `test_zero_truncate_preserves_metadata_on_read_error` | Truncate-to-zero keeps metadata when the first FAT lookup fails. |
+| `test_nothing_is_freed_while_the_entry_still_uses_it` | Resize and delete fail and free nothing when the directory entry can not be written. |
 | `test_partial_truncate_does_not_cut_at_a_failed_lookup` | Boundary lookup failure writes no false EOC and reports the read error. |
 | `test_growth_does_not_report_old_size_as_success_on_read_error` | Growth reports failure, rather than partial disk-full success, on read error. |
 | `test_disk_full_growth_still_returns_the_partially_allocated_size` | Disk full after one new cluster retains the established partial-resize result. |
@@ -366,7 +367,7 @@ File handles follow the replacement chain after truncate-to-zero and growth.
 
 | test | what it guards |
 |---|---|
-| `test_truncate_at_eof_then_extend_retargets_handles` | Truncation resets both handles; growth points both at the new chain. |
+| `test_truncate_at_eof_then_extend_retargets_handles` | Truncation writes the entry, frees the chain and resets both handles; growth points both at the new chain. |
 
 #### `test_selector.py`
 
@@ -441,6 +442,7 @@ Not collected by `unittest`; each one is run on its own.
 | `amifuse_dosrules.py` | handler-in-the-loop tier | What DOS packets answer for names longer than 104 characters, paths through a file, shared opens and record locks. Two file handles on one file, each write, read, seek and resize checked against a model, also when one handle grows the file behind the other. fsck.fat or fsck.exfat checks the volume afterwards, on FAT12, FAT16, FAT32 and exFAT. |
 | `amifuse_exfat.py` | handler-in-the-loop tier | exFAT images mounted by the built handler: volume name, directory listings, sizes and file contents are compared with the Python oracle in exfat_image.py. |
 | `amifuse_fat_names.py` | handler-in-the-loop tier | FAT long names with characters outside the code page: the built handler shows them as escapes (written here with %, run with Control n% and with the default ^ swapped in, and _ under Control -n) and lists, opens, edits, creates, renames and deletes the right file or directory on FAT12, FAT16 and FAT32; a Python parser and fsck.fat read the result back. |
+| `amifuse_faults.py` | handler-in-the-loop tier | Device errors, damaged volumes and sizes near 4 GBytes: after each of them no data go to the wrong place, no cluster gets lost or counted twice, and a failure is reported, on FAT12, FAT16, FAT32 and exFAT. |
 | `amifuse_format.py` | handler-in-the-loop tier | ACTION_FORMAT on FAT12, FAT16 and FAT32 images: fsck.fat accepts the result and the boot sectors carry the boot code stub. |
 | `amifuse_full_dir.py` | handler-in-the-loop tier | A new object in a directory whose last slot holds a locked entry: open for writing, open for update, CreateDir and Rename create it on FAT12, FAT16 and FAT32 and leave the last entry alone, also when a free slot moves that entry, when the new group starts a new cluster and in a full FAT12/16 root; renaming that last entry keeps its data. fsck.fat and a Python parser read the result back. |
 | `amifuse_fuse.py` | handler-in-the-loop tier | Real FUSE mount, write, unmount and remount of the built handler, one run per image profile. |

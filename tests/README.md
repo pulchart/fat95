@@ -46,6 +46,8 @@ replacement and write/flush-failure cases; restart cycles do not repeat these.
 
 `amifuse_seek.py` seeks at random in fragmented files of thousands of clusters while they grow, shrink and get replaced, and compares what it reads with a model. It also covers read errors, `!scandisk`, a card swap and volumes with damaged chains made by hand. `--first`, `--seeds` and `--steps` choose the random runs.
 
+`amifuse_faults.py` lets device requests fail and mounts damaged volumes, then checks that nothing is written to the wrong place, that no cluster gets lost and that the failure is reported. `--only` picks cases by name, `--keep-going` reports all that fail.
+
 Other image scripts run separately; see [INVENTORY.md](INVENTORY.md).
 Only `amifuse_fuse.py` needs fuse3 and access to `/dev/fuse`.
 Set `FAT95_BASELINE_DRIVER` to a second handler binary for A/B comparisons.

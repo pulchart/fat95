@@ -42,7 +42,7 @@ class MutationFaultTests(unittest.TestCase):
         h.mem.w32(handle + C["XFH_Cluster"], 4096)
         h.mem.w16(lock + C["XL_OpenCnt"], 1)
         h.mem.w32(lock + C["XL_Volume"], h.get("VolumeNode"))
-        h.mem.w32(lock + C["XL_FilePos"], 1024)
+        h.mem.w32(lock + C["XL_FilePos"], 1023)
         h.mem.w32(lock + C["XL_FileChain"], 4096)
         h.mem.w32(lock + C["XL_MSDE"] + C["MSDE_FSize"], 1024)
         h.mem.w16(lock + C["XL_MSDE"] + C["MSDE_1L"], 4096)
@@ -115,6 +115,7 @@ class MutationFaultTests(unittest.TestCase):
     def check_resize_failure(self, size):
         h = self.h
         handle, lock = self.file()
+        h.stub("TouchXLock", lambda: h.result(0xFFFFFFFF))
         before = bytes(h.mem.r_block(lock, C["XL_Sizeof"]))
         fh_before = bytes(h.mem.r_block(handle, C["XFH_Sizeof"]))
         self.assertEqual(self.resize(handle, size), 0xFFFFFFFF)
@@ -125,6 +126,24 @@ class MutationFaultTests(unittest.TestCase):
     def test_zero_truncate_preserves_metadata_on_read_error(self):
         """Truncate-to-zero keeps metadata when the first FAT lookup fails."""
         self.check_resize_failure(0)
+
+    def test_nothing_is_freed_while_the_entry_still_uses_it(self):
+        """Resize and delete fail and free nothing when the directory entry can not be written."""
+        h = self.h
+        handle, lock = self.file()
+        h.stub("TouchXLock", lambda: h.result(0))
+        h.stub("ClusterAt", lambda: h.result(4096))
+        h.stub("NextCluster", lambda: h.result(4097))
+        for name in ("PutFATEntry", "FreeChain"):
+            h.stub(name, lambda name=name: self.fail(name))
+        before = bytes(h.mem.r_block(lock, C["XL_Sizeof"]))
+        for size in (0, 512):
+            self.assertEqual(self.resize(handle, size), 0xFFFFFFFF)
+            self.assertEqual(bytes(h.mem.r_block(lock, C["XL_Sizeof"])), before)
+        h.stub("WriteXMSDE", lambda: h.result(0))
+        for name in ("FreeObj", "RemoveObj"):
+            self.assertEqual(h.run(name, a0=lock), 0)
+            self.assertEqual(bytes(h.mem.r_block(lock, C["XL_Sizeof"])), before)
 
     def test_partial_truncate_does_not_cut_at_a_failed_lookup(self):
         """Boundary lookup failure writes no false EOC and reports the read error."""
@@ -149,10 +168,12 @@ class MutationFaultTests(unittest.TestCase):
                 h.result(0xFFFFFFFF)
 
         h.stub("ExtendChain", extend)
+        h.stub("NextCluster", lambda: h.result(0xFFFFFFFF))  # 4096 is the last one
         self.assertEqual(self.resize(handle, 2048), 1536)
         self.assertEqual(calls, [4096, 4097])
         self.assertEqual(h.mem.r32(lock + C["XL_MSDE"] + C["MSDE_FSize"]), 1536)
         self.assertEqual(h.mem.r32(lock + C["XL_FileChain"]), 4097)
+        self.assertEqual(h.mem.r32(lock + C["XL_FilePos"]), 1535)
         self.assertEqual(h.mem.r16(handle + C["XFH_Changed"]), 1)
         self.assertEqual(h.get("ErrorNum", 2), 221)
         self.assertEqual(h.get("WriteFault", 2), 0)

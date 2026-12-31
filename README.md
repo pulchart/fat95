@@ -429,7 +429,7 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 | `!file` | Turns a directory into a file that holds the directory blocks | yes | no |
 | `!dir` | Turns a file into an empty directory | yes | no |
 
-`!scandisk` and `!erase` can be aborted with `<ESC>`.
+`!scandisk` and `!erase` can be aborted with `<ESC>`. `!scandisk` needs all files of the volume closed.
 
 ## exFAT
 

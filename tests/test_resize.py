@@ -18,7 +18,7 @@ class ResizeTests(unittest.TestCase):
         cls.image = load(Path(tmp.name) / "handler.hunk")
 
     def test_truncate_at_eof_then_extend_retargets_handles(self):
-        """Truncation resets both handles; growth points both at the new chain."""
+        """Truncation writes the entry, frees the chain and resets both handles; growth points both at the new chain."""
         h = Handler(self.image)
         self.addCleanup(h.close)
         handle, other, lock, shim = 0x52000, 0x52100, 0x53000, 0x58000
@@ -37,12 +37,19 @@ class ResizeTests(unittest.TestCase):
         h.set("FATType", 0, 2)
         h.set("ClusterShift", 0, 2)
         h.set("ClusterMask", 511)
-        freed = []
+        freed, written = [], []
 
         def free_chain():
             freed.append(h.cpu.r_reg(0))
             h.result(0xFFFFFFFF)
 
+        def write_entry():
+            self.assertEqual(freed, [])
+            entry = lock + C["XL_MSDE"]
+            written.append((h.mem.r32(entry + C["MSDE_FSize"]), h.mem.r16(entry + C["MSDE_1L"])))
+            h.result(0xFFFFFFFF)
+
+        h.stub("TouchXLock", write_entry)
         h.stub("FreeChain", free_chain)
         h.stub("ExtendChain", lambda: h.result(7))
 
@@ -58,6 +65,7 @@ class ResizeTests(unittest.TestCase):
 
         self.assertEqual(resize(0), 0)
         self.assertEqual(freed, [5])
+        self.assertEqual(written, [(0, 0)])  # the entry goes first
         self.assertEqual(resize(17), 17)
         for item in (handle, other):
             self.assertEqual(h.mem.r32(item + C["XFH_CurrentPos"]), 0)
