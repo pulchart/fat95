@@ -139,6 +139,17 @@ The smallest complete test in the suite, kept as the worked example.
 |---|---|
 | `test_ms_date_renders_a_packed_date` | MSDate2Str writes a packed FAT date as DD.MM.YYYY and leaves a1 past it. |
 
+#### `test_exfat_meta_faults.py`
+
+A directory block that fails while an exFAT entry set is rewritten makes the change fail.
+
+| test | what it guards |
+|---|---|
+| `test_a_readable_directory_takes_the_change` | Without a fault the set is rewritten in place or moved, and the call succeeds. |
+| `test_a_fault_in_place_is_reported` | The second block fails while the set is written where it was. |
+| `test_a_fault_while_moving_keeps_the_old_set` | The new place fails: the old set stays valid, the lock points at it, the entries taken are free again. |
+| `test_a_fault_in_the_last_step_is_reported` | The set is written, then the block fails when the checksum is made. |
+
 #### `test_exfat_upcase.py`
 
 exFAT up-case table: loaded into memory at mount, names hash and compare through it.

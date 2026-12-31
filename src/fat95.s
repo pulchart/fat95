@@ -9890,9 +9890,7 @@ EX_CKS4	macro
 	endr
 	endm
 
-;--- exFAT: update the primary and stream entries of an object ---
-; Rewrites attributes, times, first cluster and size in place and fixes
-; the set checksum; the name entries stay as they are.
+;--- exFAT: fill in the primary and stream entries ---------
 ; Last access of a set. There is a date in memory but no time: the change
 ; time on the day of the change, otherwise 0:00. A later time on disk stays.
 ; a2 <- &primary entry, a3 <- &ExtMSDirEntry; d0/d1 trashed
@@ -9918,26 +9916,9 @@ epa_end:
 	move.l	(sp)+,d2
 	rts
 
-; a0 <- &ExtMSDirEntry
+; a2 <- &primary entry, a3 <- &ExtMSDirEntry; d0/d1 trashed
 
-ExWriteStd:
-	movem.l	d2-d7/a2-a3,-(sp)
-	move.l	a0,a3
-	move.l	XMSDE_Key(a3),d2
-	beq	ews_end
-	moveq.l	#0,d3
-	move.w	XMSDE_Offset(a3),d3
-	move.l	d2,d0
-	bsr	ReadDirBlock
-	tst.l	d0
-	beq	ews_end
-	bsr	BlockChanged
-	move.l	d0,a2
-	add.w	d3,a2			;&primary entry
-	cmp.b	#$85,(a2)
-	bne	ews_end			;not a file or dir entry
-	moveq.l	#0,d4
-	move.b	1(a2),d4		;secondary count
+ExPutPrimary:
 	moveq.l	#$37,d0
 	and.b	MSDE_Flags(a3),d0
 	move.b	d0,4(a2)		;attributes
@@ -9949,29 +9930,18 @@ ExWriteStd:
 	WriteLE_W 12,a2,d0
 	move.w	MSDE_Date(a3),d0
 	WriteLE_W 14,a2,d0
-	bsr	ExPutAccess
 	move.b	MSDE_CMilSecs(a3),20(a2)
 	move.b	XMSDE_MMilSecs(a3),21(a2)
-	clr.b	22(a2)			;UTC offsets: not valid, local time
-	clr.b	23(a2)
-	clr.b	24(a2)
+	bra	ExPutAccess
 
-	bsr	NextMSDE		;stream extension
-	move.l	d2,d0
-	beq	ews_end
-	bsr	ReadDirBlock
-	tst.l	d0
-	beq	ews_end
-	bsr	BlockChanged
-	move.l	d0,a2
-	add.w	d3,a2
-	cmp.b	#$c0,(a2)
-	bne	ews_end
+; a2 <- &stream entry, a3 <- &ExtMSDirEntry; d0/d1 trashed
+
+ExPutStream:
 	moveq.l	#1,d0			;allocation possible
 	tst.b	MSDE_unused1(a3)
-	beq	ews_s1
+	beq	eps_1
 	moveq.l	#3,d0			;..without FAT chain
-ews_s1:
+eps_1:
 	move.b	d0,1(a2)
 	bsr	ExValidLen
 	WriteLE_L 8,a2,d0		;ValidDataLength
@@ -9985,6 +9955,68 @@ ews_s1:
 	swap	d0
 	move.w	MSDE_1L(a3),d0
 	WriteLE_L 20,a2,d0		;FirstCluster
+	rts
+
+; a1 <- &set, d1 <- its length; d5 -> set checksum; d0 trashed
+
+ExSumSet:
+	moveq.l	#0,d5
+	moveq.l	#0,d0
+	move.b	(a1)+,d0		;bytes 0 and 1..
+	ror.w	#1,d5
+	add.w	d0,d5
+	move.b	(a1)+,d0
+	ror.w	#1,d5
+	add.w	d0,d5
+	addq.l	#2,a1			;..but not 2 and 3
+	subq.w	#4,d1
+	lsr.w	#2,d1
+	subq.w	#1,d1			;4 bytes per round
+exs_loop:
+	EX_CKS4	a1,d5
+	dbf	d1,exs_loop
+	rts
+
+;--- exFAT: update the primary and stream entries of an object ---
+; Rewrites attributes, times, first cluster and size in place and fixes
+; the set checksum; the name entries stay as they are.
+; a0 <- &ExtMSDirEntry; d0 -> BOOL ok
+
+ExWriteStd:
+	movem.l	d2-d7/a2-a3,-(sp)
+	move.l	a0,a3
+	move.l	XMSDE_Key(a3),d2
+	beq	ews_fail
+	moveq.l	#0,d3
+	move.w	XMSDE_Offset(a3),d3
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_fail
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2			;&primary entry
+	cmp.b	#$85,(a2)
+	bne	ews_fail		;not a file or dir entry
+	moveq.l	#0,d4
+	move.b	1(a2),d4		;secondary count
+	bsr	ExPutPrimary
+	clr.b	22(a2)			;UTC offsets: not valid, local time
+	clr.b	23(a2)
+	clr.b	24(a2)
+
+	bsr	NextMSDE		;stream extension
+	move.l	d2,d0
+	beq	ews_fail
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	ews_fail
+	bsr	BlockChanged
+	move.l	d0,a2
+	add.w	d3,a2
+	cmp.b	#$c0,(a2)
+	bne	ews_fail
+	bsr	ExPutStream
 
 ;- - set checksum - - - - - - - - - - - - - - - - - - - - -
 
@@ -9997,10 +10029,10 @@ ews_s1:
 	moveq.l	#0,d7			;0 = first entry
 ews_sum:
 	move.l	d2,d0
-	beq	ews_end
+	beq	ews_fail
 	bsr	ReadDirBlock
 	tst.l	d0
-	beq	ews_end
+	beq	ews_fail
 	move.l	d0,a2
 	add.w	d3,a2
 	moveq.l	#0,d0
@@ -10026,15 +10058,19 @@ ews_byte:
 	move.l	XMSDE_Key(a3),d0
 	bsr	ReadDirBlock
 	tst.l	d0
-	beq	ews_end
+	beq	ews_fail
 	bsr	BlockChanged
 	move.l	d0,a2
 	add.w	XMSDE_Offset(a3),a2
 	move.w	d5,d0
 	WriteLE_W 2,a2,d0
+	moveq.l	#TRUE,d0
 ews_end:
 	movem.l	(sp)+,d2-d7/a2-a3
 	rts
+ews_fail:
+	moveq.l	#FALSE,d0
+	bra	ews_end
 
 ; a3 <- &ExtMSDirEntry; d0/d1 -> valid data length low/high, a dir's size
 
@@ -10309,46 +10345,16 @@ exw_clear:
 	move.l	d5,d0
 	addq.b	#1,d0
 	move.b	d0,1(a2)		;secondary count
-	moveq.l	#$37,d0
-	and.b	MSDE_Flags(a3),d0
-	move.b	d0,4(a2)
-	move.w	MSDE_CTime(a3),d0
-	WriteLE_W 8,a2,d0
-	move.w	MSDE_CDate(a3),d0
-	WriteLE_W 10,a2,d0
-	move.w	MSDE_Time(a3),d0
-	WriteLE_W 12,a2,d0
-	move.w	MSDE_Date(a3),d0
-	WriteLE_W 14,a2,d0
-	bsr	ExPutAccess
-	move.b	MSDE_CMilSecs(a3),20(a2)
-	move.b	XMSDE_MMilSecs(a3),21(a2)
+	bsr	ExPutPrimary
 
-	lea	32(a2),a0		;stream extension
-	move.b	#$c0,(a0)
-	moveq.l	#1,d0
-	tst.b	MSDE_unused1(a3)
-	beq	exw_s1
-	moveq.l	#3,d0
-exw_s1:
-	move.b	d0,1(a0)
-	move.b	d4,3(a0)		;name length
-	bsr	ExValidLen
-	WriteLE_L 8,a0,d0		;ValidDataLength
-	WriteLE_L 12,a0,d1
-	move.l	MSDE_FSize(a3),d0
-	WriteLE_L 24,a0,d0
-	move.l	XMSDE_SizeHi(a3),d0
-	WriteLE_L 28,a0,d0
-	moveq.l	#0,d0
-	move.w	MSDE_1H(a3),d0
-	swap	d0
-	move.w	MSDE_1L(a3),d0
-	WriteLE_L 20,a0,d0
+	lea	32(a2),a2		;stream extension
+	move.b	#$c0,(a2)
+	move.b	d4,3(a2)		;name length
+	bsr	ExPutStream
 
 ;	name entries and name hash
 	lea	XMSDE_FullName(a3),a1
-	lea	64(a2),a0
+	lea	32(a2),a0
 	move.l	CodePage(a4),a6
 	moveq.l	#0,d6			;hash
 	move.w	d4,d3			;units to go
@@ -10396,27 +10402,14 @@ exw_carry:
 exw_sum0:
 
 ;	set checksum
+	lea	EXW_SET(a5),a1
+	move.w	d5,d4
+	addq.w	#2,d4			;# entries
+	move.w	d4,d1
+	lsl.w	#5,d1
+	bsr	ExSumSet
 	lea	EXW_SET(a5),a2
-	move.l	d5,d3
-	addq.w	#2,d3			;# entries
-	lsl.w	#5,d3
-	moveq.l	#0,d6
-	moveq.l	#0,d0
-	move.b	(a2)+,d0
-	ror.w	#1,d6
-	add.w	d0,d6
-	move.b	(a2)+,d0
-	ror.w	#1,d6
-	add.w	d0,d6
-	addq.l	#2,a2
-	subq.w	#4,d3
-	lsr.w	#2,d3
-	subq.w	#1,d3			;4 bytes per round
-exw_sum:
-	EX_CKS4	a2,d6
-	dbf	d3,exw_sum
-	lea	EXW_SET(a5),a2
-	move.w	d6,d0
+	move.w	d5,d0
 	WriteLE_W 2,a2,d0
 
 ;- - write it - - - - - - - - - - - - - - - - - - - - - - -
@@ -10426,28 +10419,9 @@ exw_sum:
 	move.w	XMSDE_ExtOffset(a3),d3
 	move.l	d2,XMSDE_Key(a3)
 	move.w	d3,XMSDE_Offset(a3)
-	move.l	d5,d7
-	addq.w	#2,d7			;entries to write
-	moveq.l	#0,d6			;offset in the buffer
-exw_wloop:
-	move.l	d2,d0
-	beq	exw_fail
-	bsr	ReadDirBlock
+	bsr	ExWriteSet
 	tst.l	d0
 	beq	exw_fail
-	bsr	BlockChanged
-	move.l	d0,a2
-	add.w	d3,a2
-	lea	EXW_SET(a5),a1
-	add.w	d6,a1
-	moveq.l	#8-1,d0
-exw_wcopy:
-	move.l	(a1)+,(a2)+
-	dbf	d0,exw_wcopy
-	add.w	#32,d6
-	bsr	NextMSDE
-	subq.w	#1,d7
-	bne	exw_wloop
 	bra	exw_end
 
 ;- - delete the set - - - - - - - - - - - - - - - - - - - -
@@ -10754,8 +10728,7 @@ exf_hint:
 	move.l	d2,d5
 exf_bit:
 	move.l	d2,d0
-	moveq.l	#0,d1
-	bsr	ExBitSet
+	bsr	ExBitClear
 	tst.l	d0
 	beq	exf_count
 	addq.l	#1,d4
@@ -12226,23 +12199,8 @@ rxe_bad:
 rxe_check:
 	lea	RXE_SETBUF(a5),a2
 	move.l	a2,a1
-	moveq.l	#0,d5
-	moveq.l	#0,d0
-	move.b	(a1)+,d0		;bytes 0 and 1..
-	ror.w	#1,d5
-	add.w	d0,d5
-	move.b	(a1)+,d0
-	ror.w	#1,d5
-	add.w	d0,d5
-	addq.l	#2,a1			;..but not 2 and 3
-	move.w	d6,d7
-	subq.w	#4,d7			;rest of the set..
-	lsr.w	#2,d7
-	subq.w	#1,d7			;..4 bytes per round
-rxe_cks:
-	EX_CKS4	a1,d5
-	dbf	d7,rxe_cks
-
+	move.w	d6,d1
+	bsr	ExSumSet
 	ReadLE_W 2,a2,d0
 	cmp.w	d0,d5
 	bne	rxe_bad			;set checksum
@@ -13977,13 +13935,12 @@ eac_end:
 	movem.l	(sp)+,d2-d3/d6-d7
 	rts
 
-;--- set or clear the bitmap bit of a cluster --------------
-; d0 <- cluster #, d1 <- 0 or 1;
+;--- clear the bitmap bit of a cluster ---------------------
+; d0 <- cluster #;
 ; d0 -> BOOL success
 
-ExBitSet:
-	movem.l	d2-d4/a2,-(sp)
-	move.l	d1,d4
+ExBitClear:
+	movem.l	d3/a2,-(sp)
 	cmp.l	LastCluster(a4),d0
 	bhi	ebs_fail
 	subq.l	#2,d0
@@ -13995,11 +13952,7 @@ ExBitSet:
 	tst.l	d0
 	beq	ebs_fail
 	move.l	d0,a2
-	bset	d3,(a2)
-	tst.l	d4
-	bne	ebs_changed
 	bclr	d3,(a2)
-ebs_changed:
 	move.l	a2,d0
 	bsr	BlockChanged
 	moveq.l	#TRUE,d0
@@ -14007,7 +13960,7 @@ ebs_changed:
 ebs_fail:
 	moveq.l	#FALSE,d0
 ebs_end:
-	movem.l	(sp)+,d2-d4/a2
+	movem.l	(sp)+,d3/a2
 	rts
 
 ;--- turn the virtual chain of a contiguous object into a FAT chain
@@ -15203,8 +15156,7 @@ fch_loop:
 	tst.b	d5
 	beq	fch_nobit
 	move.l	a2,d0
-	moveq.l	#0,d1
-	bsr	ExBitSet		;..and release in the bitmap
+	bsr	ExBitClear		;..and release in the bitmap
 	tst.l	d0
 	beq	fch_partial
 fch_nobit:
@@ -20877,7 +20829,7 @@ ExSetMeta:
 	bmi	esm_set			;own entries to remove
 	lea	XL_MSDE(a3),a0
 	bsr	ExWriteStd		;a standard set stays one
-	bra	esm_ok
+	bra	esm_end
 
 ;- - read the set - - - - - - - - - - - - - - - - - - - - -
 
@@ -21059,9 +21011,13 @@ esm_built:
 	move.l	XL_Key(a3),d2		;same place
 	moveq.l	#0,d3
 	move.w	XL_Offset(a3),d3
-	bsr	esm_write
+	lea	ESM_SET(a5),a2
+	bsr	ExWriteSet
+	tst.l	d0
+	beq	esm_fail
 	sub.w	d4,d7			;entries left over behind it
-	bra	esm_free
+	bsr	esm_free
+	bra	esm_std
 esm_move:
 	moveq.l	#0,d0
 	move.w	d4,d0
@@ -21071,32 +21027,24 @@ esm_move:
 	addq.l	#8,sp
 	tst.l	d0
 	beq	esm_fail
-	move.l	XL_Key(a3),-(sp)	;the old set
-	move.w	XL_Offset(a3),-(sp)
 	move.l	d0,d2
 	move.l	d1,d3
+	movem.l	d2-d3,-(sp)		;the new place
+	lea	ESM_SET(a5),a2
+	bsr	ExWriteSet
+	movem.l	(sp)+,d2-d3
+	tst.l	d0
+	beq	esm_undo		;the old set stays
+	move.l	XL_Key(a3),d0
+	moveq.l	#0,d1
+	move.w	XL_Offset(a3),d1
 	move.l	d2,XL_Key(a3)
 	move.w	d3,XL_Offset(a3)
 	move.l	d2,XL_MSDE+XMSDE_ExtKey(a3)
 	move.w	d3,XL_MSDE+XMSDE_ExtOffset(a3)
-	bsr	esm_write
-	moveq.l	#0,d3
-	move.w	(sp)+,d3
-	move.l	(sp)+,d2
-esm_free:
-	subq.w	#1,d7
-	bmi	esm_std
-esm_floop:
-	move.l	d2,d0
-	beq	esm_std
-	bsr	ReadDirBlock
-	tst.l	d0
-	beq	esm_std
-	bsr	BlockChanged
-	move.l	d0,a0
-	bclr	#7,(a0,d3.l)		;no longer in use
-	bsr	NextMSDE
-	dbf	d7,esm_floop
+	move.l	d0,d2
+	move.l	d1,d3
+	bsr	esm_free		;the old set
 esm_std:
 	move.b	ESM_META(a5),XL_MSDE+XMSDE_Meta(a3)
 	bmi	esm_wstd
@@ -21104,6 +21052,7 @@ esm_std:
 esm_wstd:
 	lea	XL_MSDE(a3),a0
 	bsr	ExWriteStd
+	bra	esm_end
 esm_ok:
 	moveq.l	#TRUE,d0
 esm_end:
@@ -21112,9 +21061,31 @@ esm_end:
 	rts
 esm_toobig:
 	move.w	#220,ErrorNum(a4)	;comment too big
+	bra	esm_fail
+esm_undo:
+	move.w	d4,d7
+	bsr	esm_free		;what was written of the new set
 esm_fail:
 	moveq.l	#FALSE,d0
 	bra	esm_end
+
+; d2/d3 <- first entry, d7 <- # entries to free, may be 0
+
+esm_free:
+	subq.w	#1,d7
+	bmi	esm_fend
+	move.l	d2,d0
+	beq	esm_fend
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	esm_fend
+	bsr	BlockChanged
+	move.l	d0,a0
+	bclr	#7,(a0,d3.l)		;no longer in use
+	bsr	NextMSDE
+	bra	esm_free
+esm_fend:
+	rts
 
 esm_clrtext:
 	lea	ESM_TEXT(a5),a0
@@ -21124,31 +21095,30 @@ esm_clr:
 	dbf	d0,esm_clr
 	rts
 
-; d4 <- # entries in ESM_SET, d2/d3 <- where they go; d2/d3 -> behind them
+; a2 <- &entries, d4 <- # entries, d2/d3 <- where they go;
+; d2/d3 -> behind them, d0 -> BOOL ok
 
-esm_write:
-	moveq.l	#0,d5
-	move.w	d4,d6
-	subq.w	#1,d6
-esm_wloop:
+ExWriteSet:
+	movem.l	d4/a2,-(sp)
+	subq.w	#1,d4
+ewt_next:
 	move.l	d2,d0
-	beq	esm_wend
+	beq	ewt_done
 	bsr	ReadDirBlock
 	tst.l	d0
-	beq	esm_wend
+	beq	ewt_done
 	bsr	BlockChanged
 	move.l	d0,a0
 	add.w	d3,a0
-	lea	ESM_SET(a5),a1
-	add.w	d5,a1
 	moveq.l	#8-1,d0
-esm_wcopy:
-	move.l	(a1)+,(a0)+
-	dbf	d0,esm_wcopy
-	add.w	#32,d5
+ewt_copy:
+	move.l	(a2)+,(a0)+
+	dbf	d0,ewt_copy
 	bsr	NextMSDE
-	dbf	d6,esm_wloop
-esm_wend:
+	dbf	d4,ewt_next
+	moveq.l	#TRUE,d0
+ewt_done:
+	movem.l	(sp)+,d4/a2
 	rts
 
 
