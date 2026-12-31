@@ -2259,11 +2259,7 @@ def case_active_fat(driver):
                 if both:
                     root[slot : slot + 32] = entry
                 v.write_cluster(v.root, bytes(root))
-                for base in (0, 12 * v.sector):
-                    v.write(base + 110, b"\2")
-                    v.write(base + 106, bytes([active]))
-                    total = ex.boot_checksum(v.read(base, 11 * v.sector))
-                    v.write(base + 11 * v.sector, struct.pack("<I", total) * (v.sector // 4))
+                boot_change(v, {110: 2, 106: active})
                 bitmaps = [v.cluster_offset(v.bitmap_first), v.cluster_offset(second[0])]
                 length, cs = v.bitmap_len, v.cluster_size
                 before = [v.read(at, length) for at in bitmaps]
@@ -2456,6 +2452,45 @@ def case_fragmented_bitmap(driver):
                     assert v.read(v.cluster_offset(v.bitmap_first), v.bitmap_len) == bitmap
 
 
+def labels(v):
+    """The volume label entries in use."""
+    return [e[2 : 2 + e[1] * 2].decode("utf-16-le") for e in v._raw_root_entries() if e[0] == 0x83]
+
+
+def case_labels(driver):
+    """Relabel and Format write the name as typed, with one label entry on the volume, and the name reads back."""
+    typed = ("M\xfcll-\xe9 ab", "\xe5ngstr\xf6m", "a/b?c", "ELEVENCHARS and more")
+    want = ("M\xfcll-\xe9 ab", "\xe5ngstr\xf6m", "a_b_c", "ELEVENCHARS")
+    for name, label in zip(typed, want, strict=True):
+        for how in ("blank", "named", "format"):
+            with tempfile.TemporaryDirectory() as d:
+                image = Path(d) / "label.img"
+                with ex.mkfs(image, 64 * 1024 * 1024, "OLD") as v:
+                    if how == "blank":  # an entry in use with no characters
+                        root = bytearray(v.read_cluster(v.root))
+                        slot = next(i for i in range(0, len(root), 32) if root[i] == 0x83)
+                        root[slot + 1 : slot + 32] = bytes(31)
+                        v.write_cluster(v.root, bytes(root))
+                b = format_exfat(image, driver, name) if how == "format" else bridge(image, driver)
+                try:
+                    if how != "format":
+                        okay(dos(b, 9, bstr(b, name)))  # ACTION_RENAME_DISK
+                finally:
+                    b.shutdown_handler()
+                    b.close()
+                with ex.ExFat(image) as v:
+                    assert labels(v) == [label], (how, labels(v))
+                ok, report = ex.fsck(image)
+                assert ok, report
+                b = bridge(image, driver)
+                try:
+                    shown = b.volume_name().encode("latin-1", "replace")
+                    assert shown == label.encode("latin-1"), (how, shown)
+                finally:
+                    b.shutdown_handler()
+                    b.close()
+
+
 CASES = [
     case_mount_and_read,
     case_exfat_off,
@@ -2515,6 +2550,7 @@ CASES = [
     case_owner64,
     case_unknown_root_entries,
     case_fragmented_bitmap,
+    case_labels,
 ]
 
 

@@ -3997,6 +3997,13 @@ RenameDisk:
 rd_check:
 	move.l	8(a5),a0
 	lea	RD_NAME(a5),a1
+	cmp.w	#-2,FATType(a4)
+	bne.s	rd_fatname
+	bsr	BStr2ExLabel
+	tst.l	d0
+	bne	rd_xset
+	bra.s	rd_ok
+rd_fatname:
 	bsr	BStr2DiskName
 	tst.l	d0
 	bne.s	rd_set			;new name valid
@@ -4041,8 +4048,6 @@ rd_error:
 	bra.s	rd_end
 
 rd_set:
-	cmp.w	#-2,FATType(a4)
-	beq	rd_xset
 	lea	RD_MSDEBUF(a5),a2	;optimize
 	pea	RD_TO(a5)
 	bsr	PackRootDir		;densify root dir
@@ -4078,9 +4083,29 @@ rd_set:
 	move.l	(a0)+,(a1)+		;MSDE_Name...MSDE_Flags
 	bra.w	rd_ok
 
-;- - exFAT: the label is a volume label entry (type $83) in any free slot - -
+;- - exFAT: the label is a volume label entry (type $83) - - - - - - - - - -
 
 rd_xset:
+	move.l	RootCluster(a4),d0
+	bsr	Cluster2Block
+	move.l	d0,d2
+	moveq.l	#0,d3
+rdx_loop:
+	move.l	d2,d0
+	bsr	ReadDirBlock
+	tst.l	d0
+	beq	rd_error
+	move.l	d0,a2
+	add.w	d3,a2
+	moveq.l	#$7f,d0
+	and.b	(a2),d0
+	beq	rdx_find		;end of dir
+	subq.b	#3,d0
+	beq	rdx_put			;a label in use or not: a volume has one
+	bsr	NextMSDE
+	tst.l	d2
+	bne	rdx_loop
+rdx_find:
 	pea	1.w
 	move.l	RootXLock(a4),-(sp)
 	bsr	ExFindSlots
@@ -4091,47 +4116,14 @@ rd_xset:
 	bsr	ReadDirBlock
 	tst.l	d0
 	beq	rd_error
-	bsr	BlockChanged
 	move.l	d0,a2
 	add.w	d3,a2
-	move.l	a2,a1
-	moveq.l	#MSDE_Sizeof/4-1,d0
-	moveq.l	#0,d1
-rdx_clear:
-	move.l	d1,(a1)+
-	dbf	d0,rdx_clear
-	move.b	#$83,(a2)
-	moveq.l	#11,d0			;label length without trailing blanks
+rdx_put:
+	move.l	a2,d0
+	bsr	BlockChanged
 	lea	RD_NAME(a5),a0
-rdx_trim:
-	tst.w	d0
-	beq	rdx_len
-	cmp.b	#' ',-1(a0,d0.w)
-	bne	rdx_len
-	subq.w	#1,d0
-	bra	rdx_trim
-rdx_len:
-	move.b	d0,1(a2)
-	lea	2(a2),a1
-	move.l	CodePage(a4),a6
-	subq.w	#1,d0
-	bmi	rdx_set
-rdx_char:
-	moveq.l	#0,d1
-	move.b	(a0)+,d1
-	cmp.w	#0,a6
-	beq	rdx_unit
-	add.w	d1,d1
-	move.b	(a6,d1.w),-(sp)		;high byte
-	move.b	1(a6,d1.w),d1		;low byte
-	move.b	d1,(a1)+
-	move.b	(sp)+,(a1)+
-	dbf	d0,rdx_char
-	bra	rdx_set
-rdx_unit:
-	move.b	d1,(a1)+
-	clr.b	(a1)+
-	dbf	d0,rdx_char
+	move.l	a2,a1
+	bsr	ExPutLabel
 rdx_set:
 	move.l	RootXLock(a4),a2
 	move.l	d2,XL_Key(a2)
@@ -4142,6 +4134,98 @@ rdx_set:
 	move.l	(a0)+,(a1)+
 	move.l	(a0)+,(a1)+		;MSDE_Name...MSDE_Flags
 	bra	rd_ok
+
+;--- exFAT volume label ------------------------------------
+; a0 <- BPTR_BSTR Name, a1 <- 12 bytes to fill as BStr2DiskName() does,
+; but with the case and the characters of the Amiga name;
+; d0 -> BOOL (there is a name)
+
+BStr2ExLabel:
+	movem.l	d2/a2-a3,-(sp)
+	move.l	a1,a2
+	move.l	a0,d0
+	beq	b2x_end
+	lsl.l	#2,d0
+	move.l	d0,a1			;&BSTR
+	moveq.l	#0,d0
+	move.b	(a1)+,d0
+	beq	b2x_end
+	move.w	d0,d1
+	moveq.l	#11-1,d2
+b2x_loop:
+	moveq.l	#' ',d0			;space pad
+	subq.w	#1,d1
+	bmi	b2x_char
+	move.b	(a1)+,d0
+	cmp.b	#' ',d0
+	bcs	b2x_bad			;control char
+	lea	ebn_chars(pc),a3
+b2x_scan:
+	tst.b	(a3)
+	beq	b2x_char
+	cmp.b	(a3)+,d0
+	bne	b2x_scan
+b2x_bad:
+	moveq.l	#'_',d0
+b2x_char:
+	move.b	d0,(a2)+
+	dbf	d2,b2x_loop
+	move.b	#$28,(a2)		;MSDE_Flags
+	sub.w	#11,a2
+	cmp.b	#$e5,(a2)
+	bne	b2x_ok
+	move.b	#$05,(a2)		;$e5 marks deleted entries
+b2x_ok:
+	moveq.l	#TRUE,d0
+b2x_end:
+	movem.l	(sp)+,d2/a2-a3
+	rts
+
+; a0 <- name as above, a1 <- directory entry to fill
+
+ExPutLabel:
+	movem.l	d2/a2/a6,-(sp)
+	move.l	a1,a2
+	moveq.l	#MSDE_Sizeof/4-1,d0
+	moveq.l	#0,d1
+xpl_clear:
+	move.l	d1,(a2)+
+	dbf	d0,xpl_clear
+	moveq.l	#11,d2			;length without trailing blanks
+xpl_trim:
+	cmp.b	#' ',-1(a0,d2.w)
+	bne	xpl_len
+	subq.w	#1,d2
+	bne	xpl_trim
+xpl_len:
+	move.b	#$83,(a1)+
+	move.b	d2,(a1)+
+	beq	xpl_end
+	move.l	CodePage(a4),a6
+	subq.w	#1,d2
+	move.b	(a0)+,d1
+	cmp.b	#$05,d1
+	bne	xpl_char
+	move.b	#$e5,d1
+	bra	xpl_char
+xpl_loop:
+	moveq.l	#0,d1
+	move.b	(a0)+,d1
+xpl_char:
+	move.l	a6,d0
+	beq	xpl_plain
+	add.w	d1,d1
+	move.b	1(a6,d1.w),(a1)+	;low byte..
+	move.b	(a6,d1.w),(a1)+		;..and high byte of the unit
+	dbf	d2,xpl_loop
+	bra	xpl_end
+xpl_plain:
+	move.b	d1,(a1)+
+	clr.b	(a1)+
+	dbf	d2,xpl_loop
+xpl_end:
+	movem.l	(sp)+,d2/a2/a6
+	rts
 
 ;--- densify root dir --------------------------------------
 ; <- struct DiskKey *first free position;
@@ -4582,6 +4666,9 @@ fmd_exfat:
 	moveq.l	#FALSE,d0
 	bra	fmd_exoff
 fmd_exon:
+	move.l	8(a5),a0
+	lea	-12(a5),a1
+	bsr	BStr2ExLabel
 	pea	-12(a5)
 	bsr	FormatExFat
 	addq.l	#4,sp
@@ -5323,44 +5410,10 @@ fx_updone:
 	bsr	fx_clrbuf
 	move.l	a2,a1
 	move.l	8(a5),a0		;&name entry
-	moveq.l	#11,d0
-fx_trim:
-	tst.w	d0
-	beq	fx_label
-	cmp.b	#' ',-1(a0,d0.w)
-	bne	fx_label
-	subq.w	#1,d0
-	bra	fx_trim
-fx_label:
-	tst.w	d0
-	beq	fx_nolabel
-	move.b	#$83,(a1)
-	move.b	d0,1(a1)
-	addq.l	#2,a1
-	move.l	CodePage(a4),a6
-	subq.w	#1,d0
-fx_lchar:
-	moveq.l	#0,d1
-	move.b	(a0)+,d1
-	cmp.w	#0,a6
-	beq	fx_lplain
-	add.w	d1,d1
-	move.b	(a6,d1.w),-(sp)
-	move.b	1(a6,d1.w),d1
-	move.b	d1,(a1)+
-	move.b	(sp)+,(a1)+
-	dbf	d0,fx_lchar
-	bra	fx_lnext
-fx_lplain:
-	move.b	d1,(a1)+
-	clr.b	(a1)+
-	dbf	d0,fx_lchar
-fx_lnext:
+	cmp.b	#' ',(a0)
+	beq	fx_rootent		;no name
+	bsr	ExPutLabel
 	lea	32(a2),a1
-fx_nolabel:
-	cmp.l	a2,a1
-	bne	fx_rootent
-	move.l	a2,a1
 fx_rootent:
 	move.b	#$81,(a1)		;allocation bitmap
 	moveq.l	#2,d0
@@ -9597,6 +9650,8 @@ gbn_namelen:
 
 	move.b	#$e5,(a0)		;secial case 1. char = MSDE_DELETED
 gbn_convert:
+	cmp.w	#-2,FATType(a4)
+	beq.s	gbn_end			;exFAT: an Amiga name already
 	bsr	StrPc2Amiga		;Name PC437 -> Amiga
 	move.w	#$0c00,d0
 	and.w	CmdFlags(a4),d0
@@ -12333,6 +12388,9 @@ rxe_l2:
 	bsr	ExUnitToChar
 	move.b	d0,(a1)+
 	dbf	d4,rxe_l2
+	cmp.b	#$e5,MSDE_Name(a3)
+	bne	rxe_l3
+	move.b	#$05,MSDE_Name(a3)	;$e5 marks deleted entries
 rxe_l3:
 	bsr	NextMSDE
 	moveq.l	#1,d0
