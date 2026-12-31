@@ -807,7 +807,7 @@ def read_errors(driver):
                 try:
                     left = [after]
 
-                    def fault(left=left):
+                    def fault(io, left=left):
                         left[0] -= 1
                         return left[0] == -1
 

@@ -20,7 +20,7 @@ def _observed_io(self, ctx, request):
     fault = getattr(self.backend, "_fat95_read_fault", None)
     if fault:
         io = IORequestStruct(ctx.mem, request)
-        if io.command.val in (2, 24, 0xC000) and fault():  # CMD_READ, TD_READ64, NSCMD_TD_READ64
+        if io.command.val in (2, 24, 0xC000) and fault(io):  # CMD_READ, TD_READ64, NSCMD_TD_READ64
             io.flags.val |= 1
             io.error.val = 20
             io.actual.val = 0

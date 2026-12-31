@@ -223,6 +223,10 @@ EscChar			rs.b	1		;escape character of names, 0 for none, Control n
 			rs.b	1		;unused
 ExCarryNum		rs.w	1		;entries in ExCarryBuf a new exFAT set takes over
 ExCarryBuf		rs.b	512		;entries of a set behind its names, 16 * 32 bytes
+SeekFirst		rs.l	1		;first cluster of the file SeekMarks belong to
+SeekCount		rs.w	1		;valid entries in SeekMarks
+SeekShift		rs.w	1		;the marks are 1 << SeekShift clusters apart
+SeekMarks		rs.l	32		;clusters 1, 2, .. << SeekShift of the file
 
 ;total size
 VarsSizeof		rs.b	0
