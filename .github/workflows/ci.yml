@@ -113,7 +113,7 @@ jobs:
             echo "| file | version | bytes | MD5 |"
             echo "|---|---|---|---|"
             for f in dist/l/*/fat95 dist/l/install95 dist/c/* dist/libs/*/*/ptable.library; do
-              ver=$(strings "$f" | sed -n '/VER: /{s/.*VER: //p;q}')
+              ver=$(sed -n '/VER: /{s/.*VER: //p;q}' <(strings "$f"))
               echo "| \`$f\` | $ver | $(stat -c%s "$f") | \`$(md5sum "$f" | cut -c1-32)\` |"
             done
           } >>"$GITHUB_STEP_SUMMARY"
