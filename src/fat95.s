@@ -15226,17 +15226,17 @@ of_open:
 	bne.s	of_isfile
 	bra	of_end			;no XLock
 of_check:
-	cmp.l	#1006,16(a5)
-	beq.s	of_freeold
-
 	move.l	d2,a0
 	moveq.l	#$18,d1
 	and.b	XL_MSDE+MSDE_Flags(a0),d1
-	beq.s	of_isfile
+	beq.s	of_nodir
 
-	move.w	#212,ErrorNum(a4)	;dont "open" dirs
+	move.w	#212,ErrorNum(a4)	;dont "open" dirs, nor overwrite them
 	bra	of_close
-of_freeold:
+of_nodir:
+	cmp.l	#1006,16(a5)
+	bne.s	of_isfile
+
 	cmp.w	#-2,FATType(a4)
 	beq	of_xfreeold
 	move.l	d2,a0
