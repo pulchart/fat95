@@ -501,6 +501,8 @@ FIB_Comment	 = 144
 FIB_Private	 = 220			;internal use only
 FIB_OwnerUID	 = 224
 FIB_OwnerGID	 = 226
+FIB_Size64	 = 228
+FIB_NumBlocks64	 = 236
 FIB_Sizeof	 = 260
 
 ;struct ExAllControl
@@ -1083,12 +1085,6 @@ s_domsg:
 	clr.l	DP_Res2(a2)		;default status
 	clr.w	ErrorNum(a4)
 	move.l	DP_Type(a2),d0		;command #
-
-	cmp.l	#8001,d0
-	blo.s	s_not64
-	cmp.l	#8004,d0
-	bls	Action64
-s_not64:
 	subq.l	#5,d0
 	bcs.s	s_unknown
 
@@ -1123,7 +1119,7 @@ s_not64:
 
 	moveq.l	#4203+1036+35-4200-1004-5,d1
 	cmp.l	d1,d0
-	bcc.s	s_unknown
+	bcc	s_try64
 s_jump:
 	lea	s_tab(pc),a0
 	add.l	d0,d0
@@ -1135,6 +1131,17 @@ s_true:
 	moveq.l	#TRUE,d0
 	bra.s	s_return
 
+; the 64-bit packets lie above the table
+s_try64:
+	move.l	DP_Type(a2),d0
+	cmp.l	#8001,d0
+	blo	s_unknown
+	cmp.l	#8004,d0
+	bls	Action64
+	cmp.l	#26408,d0
+	blo	s_unknown
+	cmp.l	#26410,d0
+	bls	Action64E
 s_unknown:
 	ifd	RECORDLOCKING
 	move.l	DP_Type(a2),d0
@@ -12433,8 +12440,12 @@ gfi_1:
 	btst	#4,MSDE_Flags(a2)
 	beq	gfi_file
 	moveq.l	#0,d0			;a directory has no size
+	clr.l	ExamSizeHi(a4)
+	clr.l	ExamSizeLo(a4)
 	bra	gfi_size
 gfi_file:
+	move.l	XMSDE_SizeHi(a2),ExamSizeHi(a4)
+	move.l	d0,ExamSizeLo(a4)
 	tst.l	XMSDE_SizeHi(a2)
 	beq	gfi_size
 	moveq.l	#-1,d0			;4 Gbyte or more shows as 4 Gbyte -1
@@ -16737,6 +16748,68 @@ a64_done:
 	moveq.l	#-3,d0
 	move.l	d0,12(a2)
 	bra	s_timer
+
+;--- ACTION_EXAMINE_OBJECT64 26408, _NEXT64 26409, _FH64 26410 ---
+; As the 32-bit packets, on a 260 byte FileInfoBlock in the MorphOS V51
+; layout: fib_Size is 0 above 2 GBytes, the full size is in fib_Size64
+; (228) and fib_NumBlocks64 (236), both as high and low longwords.
+
+Action64E:
+	cmp.w	#-2,FATType(a4)
+	bne	s_unknown		;only exFAT has the 64-bit paths
+	move.l	DP_Arg1(a2),d0
+	cmp.l	#26410,DP_Type(a2)
+	bne	a64e_lock
+	bsr	CheckXFH
+	tst.l	d0
+	beq	a64e_badfh
+	move.l	d0,a0
+	move.l	XFH_XLock(a0),d0
+	bra	a64e_go
+a64e_lock:
+	bsr	Ok2Read
+	tst.l	d0
+	beq	s_return
+a64e_go:
+	move.l	DP_Arg2(a2),d1
+	lsl.l	#2,d1
+	move.l	d1,a3			;&FileInfoBlock
+	move.l	a3,-(sp)
+	move.l	d0,-(sp)		;&XLock
+	cmp.l	#26409,DP_Type(a2)
+	beq	a64e_next
+	bsr	ExamineKey
+	bra	a64e_examined
+a64e_next:
+	bsr	ExamineNext
+a64e_examined:
+	addq.w	#8,sp
+	tst.l	d0
+	beq	s_return
+	move.l	ExamSizeHi(a4),d1
+	move.l	ExamSizeLo(a4),d0
+	move.l	d1,FIB_Size64(a3)
+	move.l	d0,FIB_Size64+4(a3)
+	tst.l	d1
+	bne	a64e_nosize
+	tst.l	d0
+	bpl	a64e_sized
+a64e_nosize:
+	clr.l	FIB_Size(a3)		;above 2 GBytes
+a64e_sized:
+	clr.l	FIB_NumBlocks64(a3)
+	move.l	FIB_NumBlocks(a3),FIB_NumBlocks64+4(a3)
+	clr.l	FIB_OwnerUID(a3)	;OwnerUID, OwnerGID
+	clr.l	FIB_NumBlocks64+8(a3)	;pads, ActExtFlags, ReqExtFlags
+	clr.l	FIB_NumBlocks64+12(a3)
+	clr.l	FIB_NumBlocks64+16(a3)
+	clr.l	FIB_NumBlocks64+20(a3)
+	moveq.l	#TRUE,d0
+	bra	s_return
+a64e_badfh:
+	move.w	#211,ErrorNum(a4)	;invalid lock
+	moveq.l	#FALSE,d0
+	bra	s_return
 
 ;--- intermediate dir refresh (user dir scan) --------------
 ; a0 <- &XLock
