@@ -6092,7 +6092,15 @@ dsct_end:
 ; a0 -> flag byte, d6 -> bit, d4 -> desired clean state.
 SetCleanByte:
 	cmp.w	#-2,FATType(a4)
-	bne	scb_fat
+	beq	scb_exfat
+	tst.l	d4
+	beq.s	scb_dirty
+	bset	d6,(a0)
+	rts
+scb_dirty:
+	bclr	d6,(a0)
+	rts
+scb_exfat:
 	tst.l	d4
 	beq	scb_xdirty
 	bclr	d6,(a0)			;exFAT: clean = VolumeDirty cleared
@@ -6100,14 +6108,6 @@ SetCleanByte:
 scb_xdirty:
 	bset	d6,(a0)
 	st	112-106(a0)		;PercentInUse: not kept up to date
-	rts
-scb_fat:
-	tst.l	d4
-	beq.s	scb_dirty
-	bset	d6,(a0)
-	rts
-scb_dirty:
-	bclr	d6,(a0)
 	rts
 
 ; Preserve pending allocation changes and dirty flags in every resident copy.
@@ -6121,16 +6121,16 @@ SyncCleanCache:
 	add.l	d5,a0
 	bsr	SetCleanByte
 scc_fat:
-	cmp.w	#-2,FATType(a4)
-	beq	scc_end			;the marker is not in the FAT
 	move.l	FATBuffer(a4),d0
 	beq.s	scc_end
-	tst.w	FATType(a4)
-	bmi.s	scc_windows
 	move.l	d0,a0
+	move.w	FATType(a4),d0
+	bmi.s	scc_windows
 	add.l	d5,a0
 	bra.s	SetCleanByte
 scc_windows:
+	addq.w	#1,d0
+	bne	scc_end			;exFAT: the marker is not in the FAT
 	move.l	FAT32List(a4),a1
 scc_loop:
 	tst.l	(a1)
@@ -8925,6 +8925,8 @@ lob_sd1:
 lob_readentry:
 	move.l	a2,-(sp)
 	pea	LOB_FROM(a5)
+	cmp.w	#-2,FATType(a4)
+	beq	lob_readx
 	bsr	ReadWanted
 lob_entry:
 	addq.w	#8,sp
@@ -8938,8 +8940,6 @@ lob_entry:
 	cmp.b	#MSDEB_DELETED,d0
 	beq.w	lob_nomatch
 
-	cmp.w	#-2,FATType(a4)
-	beq	lob_checkX		;exFAT dirs are not densified
 	tst.l	d4			;in write mode do densify..
 	bmi.s	lob_check
 lob_densify:
@@ -8961,6 +8961,19 @@ lob_move:
 	bsr	MoveXMSDE		;..target dir
 	addq.l	#8,sp
 	bra.s	lob_check
+
+; exFAT entry: exFAT dirs are not densified
+lob_readx:
+	bsr	ReadXMSDEx
+	addq.w	#8,sp
+	tst.w	d0
+	beq	lob_ready		;read error
+	move.b	(a2),d0
+	beq	lob_done		;end of dir
+	cmp.b	#MSDEB_DELETED,d0
+	beq	lob_nomatch
+	bra	lob_checkX
+
 lob_isopt:
 	move.l	LOB_FROM(a5),LOB_TO(a5)
 	move.w	LOB_FROM+4(a5),LOB_TO+4(a5)
@@ -11017,6 +11030,7 @@ ReadWanted:
 ReadXMSDE:
 	cmp.w	#-2,FATType(a4)
 	beq	ReadXMSDEx
+ReadXMSDEf:				;FAT only
 	link.w	a5,#RXU_BUF
 	movem.l	d2-d5/a2-a3,-(sp)
 	moveq.l	#0,d5			;read every name
@@ -14413,7 +14427,7 @@ mfw_end:
 ; d0 -> next cluster, normalized FAT marker, or FAT_READ_ERROR.
 FAT_READ_ERROR	= -10		;distinct from bad (-9) and EOC (-8..-1)
 
-; d1 <- FAT index; a0 -> &entry, d0 -> entry as on disk.
+; d1 <- FAT index; a0 -> &entry, d0 -> entry as on disk (FAT32 and exFAT).
 ; A hit in the most recent window skips MoveFATWindow, not the media check.
 FATEntry32	macro
 	move.l	MediaGeneration(a4),d0
@@ -14443,22 +14457,19 @@ fe32_done\@:
 gfe_err1:
 	bra	gfe_error
 
-NextCluster:
-	cmp.w	#-2,FATType(a4)
-	beq	NextClusterEx
 GetFATEntry:
 	move.l	d0,d1			;FAT Index
 	move.l	FATBuffer(a4),d0
 	beq	gfe_err1
 
 	move.l	d0,a0			;&FAT
-	tst.w	FATType(a4)
+	move.w	FATType(a4),d0
 	beq.s	gfe_12bit
 	bpl.s	gfe_16bit
-
+	addq.w	#1,d0
+	bne	gfe_exfat
+gfe_32bit:
 	FATEntry32
-	cmp.w	#-2,FATType(a4)
-	beq	gfe_exfat
 	and.b	#$0f,d0			;only 28bit are actually used
 	ReverseL d0
 	cmp.l	#$0ffffff7,d0
@@ -14498,11 +14509,26 @@ gfe_special:
 gfe_end:
 	rts
 
+NextCluster:
+	move.l	d0,d1			;FAT Index
+	move.l	FATBuffer(a4),d0
+	beq	gfe_error
+
+	move.l	d0,a0			;&FAT
+	move.w	FATType(a4),d0
+	beq	gfe_12bit
+	bpl	gfe_16bit
+	addq.w	#1,d0
+	beq	gfe_32bit		;FAT32
+	move.l	d1,d0
+	bra	NextClusterEx		;exFAT
+
 gfe_error:
 	bsr	LatchWriteFault		;never let stale disk-full status mask FAT failure
 	moveq.l	#FAT_READ_ERROR,d0
 	bra.s	gfe_end
 gfe_exfat:
+	FATEntry32
 	ReverseL d0			;all 32 bit are used
 	cmp.l	#$fffffff7,d0
 	bcs	gfe_end
@@ -14635,9 +14661,11 @@ PutFATEntry:
 	beq.w	pfe_error
 
 	move.l	d0,a0			;&FAT
-	tst.w	FATType(a4)
+	move.w	FATType(a4),d0
 	beq.s	pfe_12bit
 	bpl.s	pfe_16bit
+	addq.w	#1,d0
+	bne	pfe_exfat
 
 	move.l	d1,d0
 	moveq.l	#-1,d1
@@ -14645,12 +14673,6 @@ PutFATEntry:
 	tst.l	d0
 	beq.w	pfe_error
 	move.l	d0,a0
-	cmp.w	#-2,FATType(a4)
-	bne	pfe_not_ex
-	ReverseL d2
-	move.l	d2,(a0)			;all 32 bit are used
-	bra	pfe_ok
-pfe_not_ex:
 	ReverseL d2
 	and.b	#$0f,d2			;only 28bit are actually used
 	move.l	(a0),d0
@@ -14658,6 +14680,17 @@ pfe_not_ex:
 	or.l	d2,d0
 	move.l	d0,(a0)
 	bra.s	pfe_ok
+
+pfe_exfat:
+	move.l	d1,d0
+	moveq.l	#-1,d1
+	bsr	MoveFATWindow		;32bit entries
+	tst.l	d0
+	beq	pfe_error
+	move.l	d0,a0
+	ReverseL d2
+	move.l	d2,(a0)			;all 32 bit are used
+	bra	pfe_ok
 
 pfe_16bit:
 	add.l	d1,d1			;16bit entries
@@ -14829,7 +14862,9 @@ xch_xfail:
 ; d0 -> BOOL success. Earlier freed clusters stay freed on failure.
 
 FreeChain:
-	movem.l	d2-d4/a2,-(sp)
+	movem.l	d2-d5/a2,-(sp)
+	cmp.w	#-2,FATType(a4)
+	seq	d5			;exFAT: bitmap too
 	move.l	d0,d2
 	bsr	CheckWriteMedia
 	bne.s	fch_fail
@@ -14851,8 +14886,8 @@ fch_loop:
 	bsr	PutFATEntry		;..delete entry
 	tst.l	d0
 	beq.s	fch_partial
-	cmp.w	#-2,FATType(a4)
-	bne	fch_nobit
+	tst.b	d5
+	beq	fch_nobit
 	move.l	a2,d0
 	moveq.l	#0,d1
 	bsr	ExBitSet		;..and release in the bitmap
@@ -14875,7 +14910,7 @@ fch_count:
 fch_ok:
 	moveq.l	#TRUE,d0
 fch_end:
-	movem.l	(sp)+,d2-d4/a2
+	movem.l	(sp)+,d2-d5/a2
 	rts
 fch_partial:
 	move.l	d3,FreeClusters(a4)
