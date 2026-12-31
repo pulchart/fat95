@@ -154,11 +154,13 @@ FormatDisk's layout and zero writes: the FAT32 cluster table and the large reque
 | `test_buffer_smaller_than_maxtransfer` | With a buffer smaller than MaxTransfer each request takes the whole buffer. |
 | `test_without_buffer` | Without memory for the zero buffer each block is its own request, as before. |
 | `test_nothing_to_do` | A count of 0 writes nothing. |
+| `test_exfat_without_buffer` | fx_zero without a zero buffer clears the block in a2 first, so each block it writes is zero. |
 
 | test | what it guards |
 |---|---|
 | `test_floppy_takes_what_it_needs` | A 720K floppy, data from block 14 on, gets a 7 KiB buffer and frees as much. |
 | `test_large_volume_takes_128k` | A FAT32 volume with the data far out gets the full 128 KiB. |
+| `test_no_limit_takes_128k` | FormatExFat names no limit (-1) and gets the full 128 KiB. |
 | `test_without_memory` | Without memory the block count stays 0 and nothing is freed. |
 
 #### `test_helpers.py`
@@ -375,7 +377,7 @@ Partition selection from DosType bytes and device-name suffixes.
 
 | test | what it guards |
 |---|---|
-| `test_init_registers_fat0_to_fat12_and_the_device_scheme` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF. |
+| `test_init_registers_fat_and_exf_with_the_device_schemes` | FAT\0..FAT\12 cover partition indexes 0..11, then 0x464154FF; EXF\0..EXF\12 and 0x455846FF follow. |
 
 #### `test_serialize.py`
 
