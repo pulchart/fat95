@@ -1,6 +1,40 @@
-## 20261229
+## 20270101
 
 <!-- COMPONENTS:BEGIN -->
+_Components in this release_:
+
+- `fat95 6.0 (01.01.2027)` _(new)_
+- `install95 4.0 (27.11.2026)`
+- `dd 2.7 (03.10.2026)`
+- `debug95 3.21 (01.01.2027)` _(new)_
+- `SetFileSize 1.1 (25.01.2026)`
+- `boot95 3.19 (25.01.2026)`
+- `lsfsres 1.3 (03.10.2026)`
+- `ptable.library 3.1 (12.12.2026)` _(new)_
+- `lsptres 1.4 (12.12.2026)` _(new)_
+<!-- COMPONENTS:END -->
+
+#### fat95 6.0
+A New Year major upgrade with a new feature. fat95 extends its set of supported FAT family filesystems with exFAT. Happy 2027!
+
+##### Features
+- Added exFAT support. It is experimental for now, but it works and a lot of tests cover it. It brings:
+  - large files of 4 GBytes and more, such as videos or disk images, which do not fit on FAT32 (AmigaOS 3.2.y copies them whole but its calls show at most 4 GBytes, AROS shows the full size)
+  - file times as exact as AmigaDOS keeps them (1/50 second), not rounded to 2 seconds as on FAT
+  - AmigaDOS protection bits, comments and owners, saved in a vendor extension (GUID c4fc05ee-196d-4d94-a76e-eb80c43987df) that other systems ignore, so the volume stays valid for them
+  - autosense is enabled by default, Control `-e` turns it off
+- Faster random access and seeking backwards in files.
+
+##### Fixes
+- Improved fix of `/` and `//` in paths from 3.19. They mean the parent directory again, so `CD /` and `List //` work. `MakeDir CF0:temp/` still creates `temp`.
+- Fixed an empty directory being replaced when a file was written under its name.
+- Fixed incomplete listings of large directories on volumes over 128 GBytes in programs that use `ExAll()`.
+- Fixed a directory entry written to the wrong card when a file was closed after a card swap.
+- Adding data to a FAT32 file that reaches the 4 GBytes limit no longer overwrites the beginning of the file.
+- A `debug95` dump keeps the last DOS error a program got.
+
+## 20261229
+
 _Components in this release_:
 
 - `fat95 5.3 (29.12.2026)` _(new)_
@@ -12,7 +46,6 @@ _Components in this release_:
 - `lsfsres 1.3 (03.10.2026)`
 - `ptable.library 3.0 (27.11.2026)`
 - `lsptres 1.3 (15.11.2026)`
-<!-- COMPONENTS:END -->
 
 #### fat95 5.3
 - Fixed a crash when a file whose name on the disk is longer than 104 characters was overwritten.
