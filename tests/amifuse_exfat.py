@@ -12,7 +12,8 @@ import sys
 import tempfile
 from types import SimpleNamespace
 import amifuse.vamos_runner
-from amifuse_bridge import RawFatBridge
+from amifuse_bridge import RawFatBridge, dirty_memory, escaped, okay
+import amifuse_fat_names as names
 import exfat_image as ex
 from toolchain import ROOT
 
@@ -379,9 +380,165 @@ def case_create_delete(driver):
         assert info["num_blocks_used"] == used, (info, used)
 
 
-def okay(result):
-    assert result[0] != 0, result
-    return result[0]
+def case_unmapped_names(driver):
+    """Names outside the character set show as unique %-escapes that open, create, rename and delete the right object; nothing is renamed to '_'."""
+    names = {
+        "\u0100.txt": b"a macron",
+        "\u0102.txt": b"a breve",
+        "\u0416.txt": b"zhe",
+        "\U0001f600.txt": b"smile",
+        "_.txt": b"real underscore",
+        "Aa.txt": b"ascii",
+    }
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "un.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "UNTEST") as v:
+            for name, data in names.items():
+                v.add_file(name, data)
+        b = bridge(image, driver)
+        try:
+            shown = sorted(e["name"] for e in b.list_dir_path("/"))
+            assert shown == sorted(escaped(n) for n in names), shown
+            for name, data in names.items():
+                assert b.read_file("/" + escaped(name), 100, 0) == data, name
+            assert b.read_file("/%90m.txt", 100, 0) == b"zhe"  # digits are case blind
+            b.put("/" + escaped("\u0102.txt"), b"changed")
+            names["\u0102.txt"] = b"changed"
+            b.put("/" + escaped("\u0416-new.txt"), b"new zhe")
+            names["\u0416-new.txt"] = b"new zhe"
+            b.put("/" + escaped("x\U0001f680y.bin"), b"rocket")
+            names["x\U0001f680y.bin"] = b"rocket"
+            b.put("/_.txt", b"underscore again")
+            names["_.txt"] = b"underscore again"
+            okay(b.rename_object(0, escaped("\u0416.txt"), 0, "plain.txt"))
+            names["plain.txt"] = names.pop("\u0416.txt")
+            okay(b.rename_object(0, "Aa.txt", 0, escaped("\u03b1\u2013.txt")))
+            names["\u03b1\u2013.txt"] = names.pop("Aa.txt")
+            okay(b.delete_object(0, escaped("\u0100.txt")))
+            del names["\u0100.txt"]
+            b.flush_volume()
+            shown = sorted(e["name"] for e in b.list_dir_path("/"))
+            assert shown == sorted(escaped(n) for n in names), shown
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, names)
+
+
+def case_work_names(driver):
+    """Directories, edits in place, literal % names, the 104-byte limit, case beyond ASCII and attributes with escaped names; a remount lists the same tree."""
+    start = {
+        "\u0416-move.txt": b"move me",
+        "\u0416-data.bin": bytes(range(256)) * 12,
+        "\u0416-attr.txt": b"attributes",
+        "100% done.txt": b"hundred",
+        "%ZZ name.txt": b"zz",
+        "%8 short.txt": b"eight",
+        "a%%b long.txt": b"two percent",
+        "%880 only ascii.txt": b"ascii percent",
+        "a" * 100 + "\u0416": b"fits",
+    } | names.CASE_START
+    want = dict(start)
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "work.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "WORK") as v:
+            for name, data in start.items():
+                v.add_file(name, data)
+        b = bridge(image, driver)
+        try:
+            assert names.shown_tree(b) == names.as_shown(want)
+            names.edit_in_place(b, want, "\u0416-data.bin")
+            names.directories(b, want)
+            names.literal_percent(b, want)
+            names.name_limit(b, want)
+            names.case_blind(b, want)
+            names.attributes(b, "\u0416-attr.txt")
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        b = bridge(image, driver)
+        try:
+            assert names.shown_tree(b) == names.as_shown(want)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+        days, minutes, ticks = names.STAMP
+        with ex.ExFat(image) as v:
+            entry = v.walk()["\u0416-attr.txt"]
+            assert entry.attrs & 1, entry.attrs
+            assert entry.mtime & 0xFFFF == (
+                minutes // 60 << 11 | minutes % 60 << 5 | ticks // 100
+            ), hex(entry.mtime)
+
+
+def case_percent_names(driver):
+    """%880.txt with a literal % and \u0100.txt list as %%880.txt and %880.txt and open their own file; %% creates and renames literal names."""
+    start = names.percent_start(".txt")
+    want = dict(start)
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "pct.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "PCT") as v:
+            for name, data in start.items():
+                v.add_file(name, data)
+        b = bridge(image, driver)
+        try:
+            names.percent_pairs(b, want, ".txt")
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        b = bridge(image, driver)
+        try:
+            assert names.shown_tree(b) == names.as_shown(want)
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
+
+
+def case_forbidden_names(driver):
+    """Create, mkdir and rename refuse names with characters exFAT does not allow (error 210); an existing such name still opens and renames to a valid one."""
+    bad = ['a"b', "a*b", "a<b", "a>b", "a?b", "a\\b", "a|b", "a\x01b", "a\x1fb"]
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "fb.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "FBTEST") as v:
+            v.add_file("HELLO.TXT", b"hello")
+            v.add_file("old<name.txt", b"from elsewhere")
+        b = bridge(image, driver)
+        try:
+            for name in bad:
+                opened, err = b.open_file_reply("/" + name, os.O_WRONLY | os.O_CREAT)
+                assert opened is None and err == 210, (name, opened, err)
+                assert b.create_dir(0, name) == (0, 210), name
+                assert b.rename_object(0, "HELLO.TXT", 0, name) == (0, 210), name
+            assert b.read_file("/old<name.txt", 100, 0) == b"from elsewhere"
+            okay(b.rename_object(0, "old<name.txt", 0, "new name.txt"))
+            b.flush_volume()
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"HELLO.TXT": b"hello", "new name.txt": b"from elsewhere"})
+
+
+def case_long_name_hidden(driver):
+    """A name above 104 bytes with its escapes is not listed and stays on the disk untouched."""
+    want = {"a" * 101 + "\u0416": b"too long", "fits long.txt": b"fits"}
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "long.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "LONG") as v:
+            for name, data in want.items():
+                v.add_file(name, data)
+        b = bridge(image, driver)
+        try:
+            assert [e["name"] for e in b.list_dir_path("/")] == ["fits long.txt"]
+            b.put("/new.txt", b"new")
+            want["new.txt"] = b"new"
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, want)
 
 
 def case_write_across_4gib(driver):
@@ -450,30 +607,6 @@ def case_write_ends_on_4gib(driver):
             for name in ("chain.bin", "flat.bin"):
                 assert tree[name].size == start + 8 * CH, (name, tree[name].size)
                 assert v.read_file(tree[name], start, 8 * CH) == b"".join(chunks), name
-
-
-MEMF_CLEAR = 0x10000
-
-
-@contextlib.contextmanager
-def dirty_memory():
-    """Memory from AllocMem without MEMF_CLEAR holds garbage, as on a real machine."""
-    from amitools.vamos.lib.ExecLibrary import ExecLibrary
-
-    original = ExecLibrary.AllocMem
-
-    def alloc(self, ctx):
-        size, flags = ctx.cpu.r_reg(0), ctx.cpu.r_reg(1)
-        addr = original(self, ctx)
-        if addr and not flags & MEMF_CLEAR:
-            ctx.mem.clear_block(addr, (size + 3) & ~3, 0xA5)
-        return addr
-
-    ExecLibrary.AllocMem = alloc
-    try:
-        yield
-    finally:
-        ExecLibrary.AllocMem = original
 
 
 def case_new_lock_after_big_file(driver):
@@ -1121,6 +1254,25 @@ def bstr(b, text):
     return mem.addr >> 2
 
 
+def case_dot_names(driver):
+    """The names . and .. are refused with 210 (invalid component name), names that start with a dot are not."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "dots.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "DOTS") as v:
+            v.add_file("A.TXT", b"a")
+        b = bridge(image, driver)
+        try:
+            for name in (".", ".."):
+                assert b.create_dir(0, name) == (0, 210), name
+                assert dos(b, 17, 0, bstr(b, "A.TXT"), 0, bstr(b, name)) == (0, 210), name
+            for name in ("...", ".x", "..x"):
+                b.free_lock(okay(b.create_dir(0, name)))
+        finally:
+            b.shutdown_handler()
+            b.close()
+        check_tree(image, {"A.TXT": b"a", "...": None, ".x": None, "..x": None})
+
+
 CASES = [
     case_mount_and_read,
     case_free_space,
@@ -1148,8 +1300,14 @@ CASES = [
     case_erase,
     case_contiguous_dir,
     case_rename_dir,
+    case_unmapped_names,
+    case_forbidden_names,
+    case_work_names,
+    case_percent_names,
+    case_long_name_hidden,
     case_big_clusters,
     case_largest_clusters,
+    case_dot_names,
 ]
 
 
