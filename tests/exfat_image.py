@@ -58,7 +58,8 @@ def mkfs(path, size, label="", cluster_kib=None, sector=None, boundary_mib=None)
     if label:
         cmd += ["-L", label]
     if cluster_kib:
-        cmd += ["-c", f"{cluster_kib}K"]
+        mib, rest = divmod(cluster_kib, 1024)
+        cmd += ["-c", f"{cluster_kib}K" if rest else f"{mib}M"]
     if sector:
         cmd += ["-s", str(sector)]
     if boundary_mib:

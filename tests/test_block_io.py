@@ -29,6 +29,7 @@ class BlockIOTests(unittest.TestCase):
             h.set("FATType", 0, 2)  # FAT12: isolate transfer from dirty markers.
             h.set("BlockSize", size, 2)
             h.set("BlockShift", size.bit_length() - 1, 2)
+            h.set("DirtyShift", size.bit_length() - 1, 2)
             h.set("BlockMask", size - 1)
             h.set("CmdFlags", 4 if scsi else 0, 2)
             h.set("ReadCmd", 2 if legacy else 0xC000, 2)
