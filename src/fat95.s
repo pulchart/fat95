@@ -6730,14 +6730,13 @@ rbn_1:
 
 	move.l	a0,d5			;..convert byte offset..
 	add.l	BlockMask(a4),d5
+	bcs.s	rbn_whole		;nearly 4 GBytes
 	move.w	BlockShift(a4),d0
 	lsr.l	d0,d5			;..into blocks..
-	moveq.l	#0,d0
-	move.l	ClusterBlocks(a4),d0
-	cmp.l	d5,d0
-	bcc.s	rbn_2
-
-	move.l	d0,d5			;..and limit to Cluster size
+	cmp.l	ClusterBlocks(a4),d5
+	bls.s	rbn_2
+rbn_whole:
+	move.l	ClusterBlocks(a4),d5	;..and limit to Cluster size
 rbn_2:
 
 ;- - scan buffers  - - - - - - - - - - - - - - - - - - - - -
@@ -16088,6 +16087,7 @@ rff_ready:
 rff_seekerr:
 	move.w	#219,ErrorNum(a4)
 rff_error:
+	clr.l	XFH_Cluster(a2)		;is ahead of the position: look it up
 	move.l	RFF_RESULT(a5),d0
 	sub.l	d4,d0
 	bne.s	rff_end			;partial success
@@ -17028,11 +17028,7 @@ sfs_c1:
 	bcc.w	sfs_ok			;limit new Position..
 
 	move.l	d5,XFH_CurrentPos(a2)	;..to new end of file
-	tst.l	XFH_Cluster(a2)		;if needed..
-	bpl.w	sfs_ok
-
-	move.l	XL_FileChain(a3),d0
-	move.l	d0,XFH_Cluster(a2)	;..go back to last valid Cluster
+	clr.l	XFH_Cluster(a2)		;look it up
 	bra.w	sfs_ok
 
 ;- - cut off clusters - - - - - - - - - - - - - - - - - - -
@@ -17336,9 +17332,7 @@ sx_same:
 sx_limit:
 	move.l	SX_NEWLO(a5),XFH_CurrentPos(a2)	;limit new Position..
 	move.l	SX_NEWHI(a5),XFH_PosHi(a2)	;..to new end of file
-	tst.l	XFH_Cluster(a2)
-	bpl	sx_ok
-	move.l	XL_FileChain(a3),XFH_Cluster(a2) ;go back to last valid Cluster
+	clr.l	XFH_Cluster(a2)		;look it up
 	bra	sx_ok
 
 ;- - cut off clusters - - - - - - - - - - - - - - - - - - -
