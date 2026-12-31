@@ -224,15 +224,15 @@ class FsTypeTests(unittest.TestCase):
         return out.decode()
 
     def test_fat_type_names(self):
-        """FATType 0/1/-1 name FAT12/FAT16/FAT32, an undecided 2 none."""
+        """FATType 0/1/-1/-2 name FAT12/FAT16/FAT32/exFAT, an undecided 2 none."""
         h = Handler(self.image)
         self.addCleanup(h.close)
         names = []
-        for fat_type in (0, 1, -1, 2):
+        for fat_type in (0, 1, -1, -2, 2):
             h.set("FATType", fat_type & 0xFFFF, 2)
             h.run("FatFsType")
             names.append(self.cstr(h, h.cpu.r_reg(8)))
-        self.assertEqual(names, ["FAT12", "FAT16", "FAT32", ""])
+        self.assertEqual(names, ["FAT12", "FAT16", "FAT32", "exFAT", ""])
 
     def call(self, neg_size):
         h = Handler(self.image)

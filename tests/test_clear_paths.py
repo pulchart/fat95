@@ -86,3 +86,41 @@ class ClearPaths(unittest.TestCase):
                         self.assertEqual(h.mem.r32(item + C["ED_Comment"]), 0)
                         self.assertEqual(h.mem.r32(item + C["ED_OwnerUID"]), 0)
                 self.assertEqual(h.mem.r8(target + 1024 - 1), 0xA5)
+
+    def test_exall_protection_on_exfat_matches_fat(self):
+        """ExamineAll gives an exFAT directory and an exFAT file of 4 Gbyte or more the protection bits of their attributes, as on FAT."""
+        h = self.h
+        directory, control, target = 0x52000, 0x54000, 0x56000
+        h.mem.w8(directory + C["XL_MSDE"] + C["MSDE_Flags"], 0x10)
+        h.stub("Cluster2Block", lambda: h.result(32))
+        entries = ((0x11, 0), (0x13, 0), (0x21, 1), (0x27, 1), (0x20, 0))
+        prots = {}
+        for fat in (-1, -2):
+            h.set("FATType", fat & 0xFFFF, 2)
+            h.mem.w_block(control, bytes(C["EAC_Sizeof"]))
+            h.mem.w_block(target, b"\xa5" * 1024)
+            seen = []
+
+            def read_entry():
+                if len(seen) == len(entries):
+                    h.result(0)
+                    return
+                flags, high = entries[len(seen)]
+                buf = h.mem.r32(h.cpu.r_sp() + 8)
+                h.mem.w_block(buf, bytes(C["XMSDE_Sizeof"]))
+                h.mem.w_block(buf, f"FILE{len(seen)}   TXT".encode())
+                h.mem.w8(buf + C["MSDE_Flags"], flags)
+                if fat == -2:
+                    h.mem.w32(buf + C["XMSDE_SizeHi"], high)
+                seen.append(buf)
+                h.result(1)
+
+            h.stub("ReadXMSDE", read_entry)
+            self.assertEqual(self.call("ExamineAll", directory, target, 1024, 4, control), 0)
+            got, item = [], target
+            while item:
+                got.append(h.mem.r32(item + C["ED_Prot"]))
+                item = h.mem.r32(item + C["ED_Next"])
+            prots[fat] = got
+        self.assertEqual(len(prots[-1]), len(entries))
+        self.assertEqual(prots[-2], prots[-1])

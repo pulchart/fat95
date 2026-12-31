@@ -49,7 +49,7 @@ def boot_checksum(region):
     return total
 
 
-def mkfs(path, size, label="", cluster_kib=None):
+def mkfs(path, size, label="", cluster_kib=None, sector=None, boundary_mib=None):
     """Create a sparse image of size bytes and format it with mkfs.exfat."""
     path = Path(path)
     with path.open("wb") as image:
@@ -59,6 +59,10 @@ def mkfs(path, size, label="", cluster_kib=None):
         cmd += ["-L", label]
     if cluster_kib:
         cmd += ["-c", f"{cluster_kib}K"]
+    if sector:
+        cmd += ["-s", str(sector)]
+    if boundary_mib:
+        cmd += ["-b", f"{boundary_mib}M"]
     subprocess.run(cmd + [str(path)], check=True, capture_output=True)
     return ExFat(path)
 
