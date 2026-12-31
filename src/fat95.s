@@ -9037,6 +9037,10 @@ lob_sd1:
 	clr.w	LOB_FROM+4(a5)
 	move.l	d0,LOB_TO(a5)
 	clr.w	LOB_TO+4(a5)
+	cmp.w	#-2,FATType(a4)
+	bne.s	lob_readentry
+	move.l	LOB_NAME(a5),a6
+	bsr	ExWantedHash
 
 lob_readentry:
 	move.l	a2,-(sp)
@@ -9080,7 +9084,9 @@ lob_move:
 
 ; exFAT entry: exFAT dirs are not densified
 lob_readx:
+	move.w	WantedLen(a4),ExOnlyLen(a4)
 	bsr	ReadXMSDEx
+	clr.w	ExOnlyLen(a4)
 	addq.w	#8,sp
 	tst.w	d0
 	beq	lob_xend
@@ -10147,6 +10153,7 @@ efs_loop:
 	beq	efs_fail
 	move.l	d0,a2
 	add.w	d3,a2
+efs_type:
 	tst.b	(a2)
 	bmi	efs_used
 	tst.w	d6
@@ -10161,7 +10168,10 @@ efs_run:
 efs_used:
 	moveq.l	#0,d6
 efs_next:
+	add.w	#MSDE_Sizeof,a2
 	bsr	NextMSDE
+	tst.w	d3
+	bne	efs_type		;same block
 	tst.l	d2
 	bne	efs_loop
 efs_extend:
@@ -12072,6 +12082,42 @@ uu_p6:
 
 	NameCompare	ExUpperUnit,X	;exFAT: the volume's table
 
+; a6 <- wanted name component; WantedHash and WantedLen are set. No search
+; by hash without the up-case table of the volume, with Control -n, where
+; _ stands for more than itself, and for a name that may go on.
+
+ExWantedHash:
+	clr.w	WantedLen(a4)
+	tst.l	ExUpper(a4)
+	beq	ewh_end
+	tst.b	EscChar(a4)
+	beq	ewh_end
+	bsr	ExWantedUnitsX
+	move.w	WantedCount(a4),d0
+	cmp.w	#WANTED_MAX,d0
+	bcc	ewh_end
+	move.w	d0,WantedLen(a4)
+	beq	ewh_end
+	lea	WantedUp(a4),a0
+	moveq.l	#0,d1
+	subq.w	#1,d0
+	movem.l	d2-d3,-(sp)
+	moveq.l	#0,d2
+ewh_loop:
+	move.w	(a0)+,d3
+	move.b	d3,d2
+	ror.w	#1,d1
+	add.w	d2,d1			;low byte..
+	lsr.w	#8,d3
+	ror.w	#1,d1
+	add.w	d3,d1			;..then the high byte
+	dbf	d0,ewh_loop
+	movem.l	(sp)+,d2-d3
+	ror.w	#8,d1
+	move.w	d1,WantedHash(a4)
+ewh_end:
+	rts
+
 ;--- exFAT variant of ReadXMSDE, same interface ------------
 ; Builds the ExtMSDirEntry of the next file or directory entry set;
 ; volume labels come back as flag $08 entries, everything else is
@@ -12100,6 +12146,7 @@ rxe_next:
 	beq	rxe_error
 	move.l	d0,a2
 	add.w	d3,a2			;&entry
+rxe_type:
 	move.b	(a2),d0
 	beq	rxe_unused
 	cmp.b	#$85,d0
@@ -12107,12 +12154,29 @@ rxe_next:
 	cmp.b	#$83,d0
 	beq	rxe_label
 rxe_skip:
+	add.w	#MSDE_Sizeof,a2
 	bsr	NextMSDE
+	tst.w	d3
+	bne	rxe_type		;same block
 	bra	rxe_next
 
 ;- - file or directory - - - - - - - - - - - - - - - - - - -
 
 rxe_file:
+	move.w	ExOnlyLen(a4),d0
+	beq	rxe_set
+	moveq.l	#MSDE_Sizeof,d1
+	add.w	d3,d1
+	cmp.w	BlockSize(a4),d1
+	bcc	rxe_set			;the stream entry is in the next block
+	cmp.b	#$c0,32(a2)
+	bne	rxe_set
+	cmp.b	35(a2),d0
+	bne	rxe_skip		;other length
+	move.w	36(a2),d0
+	cmp.w	WantedHash(a4),d0
+	bne	rxe_skip		;other name
+rxe_set:
 	move.l	d2,XMSDE_Key(a3)
 	move.w	d3,XMSDE_Offset(a3)
 	moveq.l	#0,d4
@@ -12134,6 +12198,8 @@ rxe_cl:
 	bsr	NextMSDE
 	subq.w	#1,d7
 	bmi	rxe_check
+	tst.w	d3
+	bne	rxe_copy		;same block
 	move.l	d2,d0
 	beq	rxe_bad			;set cut off by end of dir
 	bsr	ReadDirBlock
@@ -12146,7 +12212,8 @@ rxe_cl:
 rxe_bad:
 	move.l	XMSDE_Key(a3),d2	;ignore only the primary entry
 	move.w	XMSDE_Offset(a3),d3
-	bra	rxe_skip
+	bsr	NextMSDE
+	bra	rxe_next
 
 ;- - verify checksum and structure - - - - - - - - - - - - -
 

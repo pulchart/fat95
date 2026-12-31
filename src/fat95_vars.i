@@ -213,6 +213,9 @@ WantedStart		rs.l	1		;name component the units below belong to, or 0
 WantedCount		rs.w	1		;its UTF-16 units
 WantedOff		rs.b	104		;byte offset of each unit, -1 for a low surrogate
 WantedUp		rs.b	208		;each unit in upper case
+WantedHash		rs.w	1		;its exFAT NameHash as on disk
+WantedLen		rs.w	1		;its units, 0: no search by hash
+ExOnlyLen		rs.w	1		;WantedLen while ReadXMSDEx() skips other names
 ExUpperSize		rs.l	1		;bytes allocated at ExUpper
 ExRanges		rs.w	1		;up-case ranges behind the first 512 units
 ExUpcaseSum		rs.l	1		;TableChecksum of the up-case table
