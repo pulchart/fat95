@@ -568,6 +568,7 @@ test-amifuse: $(TARGET_020)
 	$(Q)python3 $(TESTDIR)/amifuse_full_dir.py
 	$(Q)python3 $(TESTDIR)/amifuse_short_write.py
 	$(Q)python3 $(TESTDIR)/amifuse_dosrules.py
+	$(Q)python3 $(TESTDIR)/amifuse_metadata.py
 
 # Per-test inventory in tests/INVENTORY.md, built from the docstrings
 test-list-update:

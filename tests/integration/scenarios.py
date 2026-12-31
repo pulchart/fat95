@@ -182,6 +182,34 @@ def names(r, fs):
     return out
 
 
+def everyday(r, fs):
+    """Copy CLONE keeps bits and date, a directory moves with its contents, / and //
+    are the parent directories, links are refused, a protected file and a directory stay."""
+
+    def lines(name):
+        return r.text(name).split()
+
+    moved = r.text("ev_moved.txt")
+    root = lines("ev_root.txt")
+    return [
+        ("%s mounted read/write" % fs, mounted(r)),
+        (
+            "moved directory holds the copy with its bits and date",
+            re.match(r"copy.txt -+rwed 01-Mar-24 10:20:30", moved) is not None,
+        ),
+        ("CD / goes to the parent directory", lines("ev_up1.txt") == ["moved"]),
+        ("List // shows the root", {"src.txt", "one", "three"} <= set(lines("ev_up2.txt"))),
+        ("Copy ALL copied the tree", sorted(lines("ev_four.txt")) == ["beside.txt", "moved"]),
+        ("MakeLink refused", "rc 0" not in r.text("ev_link.txt") and "link" not in root),
+        ("protected file kept", "keep.txt" in root),  # Delete of ApolloOS returns 0
+        (
+            "the rest is there, the deleted tree is gone",
+            {"src.txt", "one", "three", "top.txt"} <= set(root) and "four" not in root,
+        ),
+        ("%s image clean" % fs, r.image_free() is not None),
+    ]
+
+
 LOCALE = Path(__file__).resolve().parents[2] / "dist/locale"
 
 
@@ -320,6 +348,7 @@ CHECKS = {
     "names_off": names_off,
     "install95": install95,
     "nodisk": nodisk,
+    "everyday": everyday,
 }
 
 

@@ -60,6 +60,35 @@ fragments:
     SetDate {dev}meta.txt 01-Jan-26 12:00:01
     List {dev}meta.txt >OUT:meta.txt
     Wait 5
+  everyday: |  # what a user does with files: copy, move, attributes, dates, the parent directory, links, delete
+    Echo >{dev}src.txt "some text"
+    SetDate {dev}src.txt DATE 01-Mar-24 TIME 10:20:30
+    Protect {dev}src.txt rwed
+    List {dev}src.txt LFORMAT "%N %A %D %T" >OUT:ev_src.txt
+    MakeDir {dev}one
+    MakeDir {dev}one/two
+    MakeDir {dev}three
+    Copy {dev}src.txt {dev}one/two/copy.txt CLONE
+    Rename {dev}one/two {dev}three/moved
+    List {dev}three/moved LFORMAT "%N %A %D %T" >OUT:ev_moved.txt
+    CD {dev}three/moved
+    CD /
+    List LFORMAT "%N" >OUT:ev_up1.txt
+    CD moved
+    List // LFORMAT "%N" >OUT:ev_up2.txt
+    Copy copy.txt /beside.txt
+    Rename copy.txt //top.txt
+    CD SYS:
+    Copy {dev}three {dev}four ALL CLONE >NIL:
+    List {dev}four LFORMAT "%N" >OUT:ev_four.txt
+    MakeLink {dev}link {dev}src.txt >OUT:ev_link.txt
+    Echo "rc $RC" >>OUT:ev_link.txt
+    Echo >{dev}keep.txt "keep"
+    Protect {dev}keep.txt r
+    Delete {dev}keep.txt >OUT:ev_keep.txt
+    Delete {dev}four ALL >OUT:ev_delete.txt
+    List {dev} LFORMAT "%N" >OUT:ev_root.txt
+    Wait 5
   big: |  # 512-byte blocks: another BS makes dd ask on the console before it starts
     dd FILL:170 {dev}big.bin COUNT {big_blocks} >OUT:dd.txt
     Wait 5
@@ -207,6 +236,18 @@ scenarios:
     layout: {fs: exfat, table: 0x07, sectors: 262144, cluster: 512K}
     steps: [mount, snap, smoke, write, meta]
     checks: exfat
+  files_fat32:
+    doc: "FAT32: files and directories copied, moved, protected, dated and deleted with the AmigaDOS commands"
+    medium: ide
+    layout: {fs: fat32, table: 0x0c, sectors: 131072}
+    steps: [mount, snap, everyday]
+    checks: everyday
+  files_exfat:
+    doc: "exFAT: files and directories copied, moved, protected, dated and deleted with the AmigaDOS commands"
+    medium: ide
+    layout: {fs: exfat, table: 0x07, sectors: 131072}
+    steps: [mount, snap, everyday]
+    checks: everyday
   sf_fat32:
     doc: disk without a partition table, FAT32 from block 0
     medium: ide

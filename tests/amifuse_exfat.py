@@ -75,6 +75,13 @@ def examine(b, path):
 
 def exall(b, path=""):
     """ACTION_EXAMINE_ALL with ED_OWNER on a directory: name -> protection, date, comment, owner."""
+    out, error = exall_until(b, path)
+    assert error == 232, error  # ERROR_NO_MORE_ENTRIES
+    return out
+
+
+def exall_until(b, path):
+    """What exall() lists, and the DOS error that ended the listing."""
     lock, err = b.locate(0, path)
     assert lock or not path, (path, err)
     buf = b.vh.alloc.alloc_memory(8192, label="ExAll")
@@ -88,6 +95,7 @@ def exall(b, path=""):
             while entry:
                 name = b.mem.r_cstr(b.mem.r32(entry + 4))
                 comment = b.mem.r32(entry + 32)
+                assert name not in out, f"{name} listed twice"
                 out[name] = {
                     "prot": b.mem.r32(entry + 16),
                     "date": tuple(b.mem.r32(entry + o) for o in (20, 24, 28)),
@@ -96,9 +104,10 @@ def exall(b, path=""):
                 }
                 entry = b.mem.r32(entry)
             if not res[0]:
-                assert res[1] == 232, res  # ERROR_NO_MORE_ENTRIES
-                return out
+                return out, res[1]
     finally:
+        b.vh.alloc.free_memory(buf)
+        b.vh.alloc.free_memory(control)
         if lock:
             b.free_lock(lock)
 

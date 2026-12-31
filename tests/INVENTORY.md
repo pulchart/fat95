@@ -447,6 +447,7 @@ Not collected by `unittest`; each one is run on its own.
 | `amifuse_images.py` | library for the handler-in-the-loop tier | Reproducible FAT fixtures and the independent oracle that checks them: a pure-Python FAT parser plus fsck.fat and mtools. Images are unpartitioned regular files; never pass a device path. |
 | `amifuse_io_ab.py` | handler-in-the-loop tier | A/B device-request counts between two handler binaries. Counts requests, not Amiga wall-clock time. |
 | `amifuse_media.py` | handler-in-the-loop tier | Media removal and replacement under a running handler: the handler process is kept alive while the card is pulled, swapped or made to fail. |
+| `amifuse_metadata.py` | handler-in-the-loop tier | Protection bits, comments, owners, dates, moves and locks through DOS packets, checked against a model of the tree, on FAT12, FAT16, FAT32 and exFAT. |
 | `amifuse_short_write.py` | handler-in-the-loop tier | A write that runs into disk full writes what fits; after a delete frees space the same handle writes on, and the file holds both parts in order on FAT12, FAT16 and FAT32. fsck.fat and mtools read the result back. |
 | `amifuse_suite.py` | handler-in-the-loop tier | Packet-level matrix: the built 68020 handler is driven with real DOS packets against real FAT12, FAT16 and FAT32 images, and every result is read back in Python. Each case runs in a timed child process. |
 | `amifuse_summary.py` | CI helper for the handler-in-the-loop tier | Turn the output of make test-amifuse into a markdown summary: what each suite checks, what each case and scenario means, and its result. |
@@ -468,6 +469,8 @@ Run by `make test-integration` from `integration/scenarios.yaml`; [integration/R
 | `disk_fat32` | integration | all | disk, MBR, FAT32 partition |
 | `disk_exfat` | integration | all | disk, MBR, exFAT partition |
 | `disk_exfat_512k` | integration | all | disk, MBR, exFAT partition with clusters of 512 KBytes |
+| `files_fat32` | integration | all | FAT32: files and directories copied, moved, protected, dated and deleted with the AmigaDOS commands |
+| `files_exfat` | integration | all | exFAT: files and directories copied, moved, protected, dated and deleted with the AmigaDOS commands |
 | `sf_fat32` | integration | all | disk without a partition table, FAT32 from block 0 |
 | `sf_exfat` | integration | all | disk without a partition table, exFAT from block 0 |
 | `sf_exfat_big` | integration | 3.2.3-a1200, 3.2.3-a600, aros, apolloos | disk without a partition table, exFAT: a file just past 4 GiB written with dd and copied |
