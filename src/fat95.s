@@ -8971,11 +8971,14 @@ lob_nlong:
 	move.l	a1,d3
 	bra.s	lob_nchar
 lob_ndir:
-	tst.w	d2			;any chars remaining after '/'?
-	beq.s	lob_nend		;no - trailing slash, skip it
-	cmp.b	#'/',(a0)		;is next char also '/'?
-	beq.s	lob_npart		;yes - skip consecutive slashes
-	move.b	d0,(a1)+		;no - copy this '/' as path separator
+	cmp.l	LOB_NAME(a5),a1		;no name before it..
+	beq.s	lob_nslash
+	cmp.b	-1(a1),d0
+	beq.s	lob_nslash		;..means the parent dir
+	tst.w	d2
+	beq.s	lob_nend		;skip the one that ends a name
+lob_nslash:
+	move.b	d0,(a1)+
 	bra.s	lob_npart
 lob_ndev:
 	move.l	LOB_NAME(a5),a1		;..eg. Workbench-Device " ^WB^:"
