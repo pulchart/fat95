@@ -1025,6 +1025,12 @@ class ControlEscape(unittest.TestCase):
             got, flags = self.options(text)
             self.assertEqual((got, bool(flags & q)), (esc, quiet), text)
 
+    def test_control_e_switches_exfat(self):
+        """+e turns exFAT on, -e turns it off, and neither touches the escape character."""
+        for text, on in (("+e", True), ("e", True), ("+e-e", False), ("-e", False), ("+en%", True)):
+            got, flags = self.options(text)
+            self.assertEqual((bool(flags & 0x4000), got), (on, "%" if "n%" in text else "^"), text)
+
 
 class EscapesOff(unittest.TestCase):
     """Control -n: no escape character, characters outside the code page show as _ and every typed character stands for itself."""
