@@ -41,7 +41,7 @@ make clean; make; make guide; make release
 | `make test` | emulated checks on all CPU tiers |
 | `make lint` | ruff and yamllint |
 | `make test-integration` | WinUAE integration suite, see [tests/integration](../tests/integration/README.md) |
-| `make test-stress` | FileSystemStressTest on FAT16 and FAT32 disks in WinUAE, see [tests/integration](../tests/integration/README.md) |
+| `make test-stress` | FileSystemStressTest on FAT16, FAT32 and exFAT disks in WinUAE, see [tests/integration](../tests/integration/README.md) |
 | `make clean`, `distclean`, `help` | cleanup, target list |
 
 ## Install script

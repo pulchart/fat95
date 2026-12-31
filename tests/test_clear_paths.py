@@ -101,7 +101,7 @@ class ClearPaths(unittest.TestCase):
             h.mem.w_block(target, b"\xa5" * 1024)
             seen = []
 
-            def read_entry():
+            def read_entry(seen=seen, fat=fat):
                 if len(seen) == len(entries):
                     h.result(0)
                     return
