@@ -451,11 +451,11 @@ An exFAT volume mounts with the same FAT DosType, on a whole disk or on a partit
 
 **Not covered**
 
-* `!scandisk`, `!file` and `!dir` do not work (see Special Features).
-* Only the active FAT is kept current, a second FAT (TexFAT) is not.
-* Names have up to 104 characters, escapes included (see Features).
-* Time stamps are local time, the time zone fields are ignored and written as not valid.
-* The backup boot sector is not updated.
+The boot sector check covers the file system name, the volume size, the cluster heap and the root directory. The boot region checksum, the file system revision and the number of FATs are not checked, so fat95 also mounts a volume that fsck.exfat rejects for one of them. The backup boot sector is not updated, and on a volume with a second FAT (TexFAT) only the active FAT is kept current.
+
+A file or directory can carry entries fat95 does not know, such as vendor extensions. It is shown and read as usual, but a rename drops those entries, and a delete leaves the clusters of a vendor allocation entry in use.
+
+Names have up to 104 characters, escapes included (see Features). Time stamps are local time, the time zone fields are ignored and written as not valid. A volume whose up-case table is missing, unreadable or malformed mounts read only. `!scandisk`, `!file` and `!dir` do not work (see Special Features).
 
 The exFAT code was inspired by ChaN's [FatFs](https://elm-chan.org/fsw/ff/).
 
