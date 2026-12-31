@@ -43,7 +43,7 @@ Total: 13 entries in FileSystem.resource.
 
 ### fat95 baked into Kickstart ROM
 
-fat95 3.22 added cold-boot registration of `FAT\0`..`FAT\8` (the DosType-byte scheme); 3.24 added `464154FF` (the device-name scheme). From 3.24 on that is ten fat95 entries, all sharing the same handler code (same `Loc`). ROM registration was broken before 3.22, so prior ROM builds still fall back to `L:fat95` (RAM). fat95 4.1 registers `FAT\0`..`FAT\12`, one per partition index up to 11.
+fat95 3.22 added cold-boot registration of `FAT\0`..`FAT\8` (the DosType-byte scheme); 3.24 added `464154FF` (the device-name scheme). From 3.24 on that is ten fat95 entries, all sharing the same handler code (same `Loc`). ROM registration was broken before 3.22, so prior ROM builds still fall back to `L:fat95` (RAM). fat95 4.1 registers `FAT\0`..`FAT\12`, one per partition index up to 11. fat95 6.0 also registers `EXF\0`..`EXF\12` and `455846FF`, the same for exFAT.
 
 ```
  #: DosType   ascii    Version  Patch SegList  Loc     Name
