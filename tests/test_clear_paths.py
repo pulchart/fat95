@@ -74,6 +74,7 @@ class ClearPaths(unittest.TestCase):
                     h.result(1)
 
                 h.stub("ReadXMSDE", read_entry)
+                h.set("ErrorNum", 0, 2)  # as before each packet
                 self.assertEqual(
                     self.call("ExamineAll", directory, target, 1024, record_type, control), 0
                 )
@@ -116,6 +117,7 @@ class ClearPaths(unittest.TestCase):
                 h.result(1)
 
             h.stub("ReadXMSDE", read_entry)
+            h.set("ErrorNum", 0, 2)  # as before each packet
             self.assertEqual(self.call("ExamineAll", directory, target, 1024, 4, control), 0)
             got, item = [], target
             while item:
