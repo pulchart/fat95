@@ -37,7 +37,7 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16
 * Large harddisk support via TD64 or direct SCSI
-* exFAT with AmigaDOS attributes, large files and fine time stamping
+* exFAT (experimental) with AmigaDOS attributes, large files and fine time stamping, see [exFAT](#exfat)
 * Long filenames (up to 104 chars for now)
 * Characters outside the code page as escapes such as `^880`, see [File Names](#file-names)
 * Record locking for programs that share a file, see [Record Locking](#record-locking)
@@ -48,7 +48,7 @@ Improvements to this handler are developed in my free time. If you'd like to sup
 * User definable language and code page
 * Date range Jan 1st, 1980 through Dec 31st, 2107
 * Extended datestamp support: creation date and time, last accessed date
-  (readable as file comment text; off by default, Control `"+d+D"` enables)
+  (readable as file comment text; off by default, Control `+d+D` enables)
 * Volume serial number as name for unnamed volumes
 * Automatic directory optimization
 * Written entirely in assembly language
@@ -433,7 +433,7 @@ fat95 takes special commands from file comments, for example `filenote CF0:anyfi
 
 ## exFAT
 
-fat95 reads and writes exFAT volumes. The support is experimental, and Control `-e` turns the detection off, so an exFAT volume shows as not a DOS disk.
+fat95 reads and writes exFAT volumes. The support is experimental for now. It works and I cover it with a lot of tests, but please keep a backup of anything important. Control `-e` turns the detection off, so an exFAT volume shows as not a DOS disk.
 
 exFAT volumes mount on a whole disk or on a partition (MBR type 07, GPT basic data), and partitions need `ptable.library` 2.3 or newer. The DosType picks the partition as in [Partition Selection](#partition-selection). What Format writes is in [Formatting](#formatting).
 

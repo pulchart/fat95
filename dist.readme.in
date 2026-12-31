@@ -1,15 +1,15 @@
-Short:        fat12/16/32 filesystem handler
+Short:        fat12/16/32/exfat filesystem handler
 Uploader:     jaroslav.pulchart@gmail.com (Jaroslav Pulchart)
 Author:       jaroslav.pulchart@gmail.com (Jaroslav Pulchart), based on work by Torsten Jager
 Type:         disk/misc
 Version:      @VERSION@
 Requires:     AmigaOS 1.3+ (2.0+ for full functionality), a block device such as compactflash.device, ptable.library for auto-detect
 Architecture: m68k-amigaos
-Replaces:     disk/misc/fat95.v20261218.lha
-Kurz:         fat12/16/32 Dateisystem-Handler
+Replaces:     disk/misc/fat95.v20261229.lha
+Kurz:         fat12/16/32/exFAT Dateisystem-Handler
 URL:          https://github.com/pulchart/fat95
 
-fat95 - FAT12/16/32 filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
+fat95 - FAT12/16/32/exFAT filesystem handler for AmigaOS. Fork of disk/misc/fat95.lha.
 
 COMPONENTS IN THIS RELEASE
 ==========================
@@ -18,38 +18,52 @@ COMPONENTS IN THIS RELEASE
 WHAT'S NEW (@DATE@)
 =======================
 
-fat95 5.3:
+fat95 6.0:
 
-* Fixed a crash when a file whose name on the disk is longer than 104
-  characters was overwritten.
+A New Year major upgrade with a new feature. fat95 extends its set of
+supported FAT family filesystems with exFAT. Happy 2027!
 
-* Fixed a crash or an empty directory when a long name left behind by a
-  deleted file was taken for the name of the disk.
+Features:
 
-* Fixed a case where one program made a file longer while another had
-  it open too, and the other program's next write could look
-  successful, but the data never reached the file.
+* Added exFAT support. It is experimental for now, but it works and a
+  lot of tests cover it. It brings:
+  - large files of 4 GBytes and more, such as videos or disk images,
+    which do not fit on FAT32 (AmigaOS 3.2.y copies them whole but
+    its calls show at most 4 GBytes, AROS shows the full size)
+  - file times as exact as AmigaDOS keeps them (1/50 second), not
+    rounded to 2 seconds as on FAT
+  - AmigaDOS protection bits, comments and owners, saved in a vendor
+    extension (GUID c4fc05ee-196d-4d94-a76e-eb80c43987df) that other
+    systems ignore, so the volume stays valid for them
+  - autosense is enabled by default, Control -e turns it off
 
-* Fixed an issue where deleting or renaming a file with a name over
-  104 characters could hit a different file with a similar name. fat95
-  now refuses such a name and leaves your files alone.
+* Faster random access and seeking backwards in files.
 
-* Fixed the case where an older fat95 in the hard disk's RDB was not
-  replaced by a newer one from ROM, LoadModule or a mountlist with
-  ForceLoad = 1. Drives mounted afterwards now use the newer version,
-  with ForceLoad = 1 those of the same DosType.
+Fixes:
 
-* Added record locking, a new feature. Programs that share a file can
-  lock the part they work with (LockRecord()).
+* Improved fix of "/" and "//" in paths from 3.19. They mean the parent
+  directory again, so "CD /" and "List //" work. "MakeDir CF0:temp/"
+  still creates "temp".
 
-* Opening, creating, renaming and deleting files is faster in
-  directories with many long names.
+* Fixed an empty directory being replaced when a file was written under
+  its name.
+
+* Fixed incomplete listings of large directories on volumes over
+  128 GBytes in programs that use ExAll().
+
+* Fixed a directory entry written to the wrong card when a file was closed
+  after a card swap.
+
+* Adding data to a FAT32 file that reaches the 4 GBytes limit no longer
+  overwrites the beginning of the file.
+
+* A debug95 dump keeps the last DOS error a program got.
 
 Purpose
 =======
 
-"fat95" is a DOS handler to mount and use FAT12/16/32 volumes just as if
-they were AMIGA volumes.
+"fat95" is a DOS handler to mount and use FAT12/16/32/exFAT volumes
+just as if they were AMIGA volumes.
 
 System requirements
 ===================
@@ -86,7 +100,9 @@ See fat95.guide for full documentation.
 
 * Workbench and applications support
 * Diskchange autosense
-* Format type autosense: FAT12, FAT16 and FAT32
+* Format type autosense: FAT12, FAT16, FAT32 and exFAT
+* exFAT (experimental) with AmigaDOS attributes, large files and fine
+  time stamping
 * MBR, GPT, and flat (whole-disk FAT) partition support
 * Simple LINUX style partition selection or manual definition
 * Up to 4 GBytes of partition size for FAT16
@@ -100,7 +116,7 @@ See fat95.guide for full documentation.
 * User definable language and code page
 * Date range Jan 1st, 1980 through Dec 31st, 2107
 * Extended datestamp support: creation date and time, last accessed date
-  (readable as file comment text; off by default, Control "+d+D" enables)
+  (readable as file comment text; off by default, Control +d+D enables)
 * Volume serial number as name for unnamed volumes
 * Automatic directory optimization
 * Installer script for automated installation (Installer 43.3 or newer)
