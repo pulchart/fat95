@@ -52,14 +52,40 @@ def nodisk(r, fs):
     ]
 
 
+FAT95_GUID = bytes.fromhex("ee05fcc46d19944da76eeb80c43987df")  # fat95's vendor extensions
+
+
 def exfat(r, fs):
-    """Mounted, smoke passed, a written file reads back, fsck.exfat finds the volume clean."""
-    return [
+    """Mounted, smoke passed, a written file reads back, fsck.exfat finds the volume clean;
+    with the meta fragment List shows the script bit and the comment that fat95's own
+    entries hold, and the second it lists matches the image with LastModified10msIncrement."""
+    out = [
         ("%s mounted read/write" % fs, mounted(r)),
         smoke(r),
         ("written file reads back", r.back() == r.up),
         ("fsck.exfat finds the volume clean", r.fsck_exfat()),
     ]
+    if "OUT:meta.txt" in r.text("steps"):
+        listed = r.text("meta.txt")
+        entry = r.exfat_file("meta.txt")
+        own = [x for x in (entry.extras if entry else ()) if x[2:18] == FAT95_GUID]
+        shown = re.search(r"(\d\d):(\d\d):(\d\d)", listed)
+        stamp = entry.mtime & 0xFFFF if entry else 0
+        second = (stamp & 0x1F) * 2 + (entry.ten_ms[1] // 100 if entry else 0)
+        up = r.exfat_file("up.bin")
+        out += [
+            ("up.bin, written by the OS, has a standard set", bool(up) and up.extras == ()),
+            ("List shows the script bit", "s--rwed" in listed),  # AROS lists no h column
+            ("List shows the comment", "An Amiga comment" in listed),
+            ("own entries hold the script bit", bool(own) and own[0][18:20] == b"\0\x40"),
+            ("own entries hold the comment", b"An Amiga comment"[:13] in b"".join(own)),
+            (
+                "List and the image agree to the second, 10 ms field included",
+                bool(shown)
+                and tuple(map(int, shown.groups())) == (stamp >> 11, stamp >> 5 & 0x3F, second),
+            ),
+        ]
+    return out
 
 
 def exfat_big(r, fs):
