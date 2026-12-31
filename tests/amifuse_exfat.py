@@ -2540,6 +2540,43 @@ def case_access_time(driver):
                 assert struct.unpack_from("<I", entry.raw[0], 16)[0] == read[name], name
 
 
+def case_same_hash(driver):
+    """Names of one length and one NameHash are told apart, in either case, and a missing one with that hash is not found."""
+    with tempfile.TemporaryDirectory() as d:
+        image = Path(d) / "hash.img"
+        with ex.mkfs(image, 64 * 1024 * 1024, "HASH") as v:
+            groups = {}
+            for i in range(40000):
+                name = f"n\xe4me{i:05}\xf8.txt"
+                groups.setdefault(ex.name_hash(v.upper(name)), []).append(name)
+            same = max(groups.values(), key=len)[:6]
+            assert len(same) > 2, same
+            for i in range(100):  # sets across block boundaries
+                v.add_file(f"other{i:05}.txt" if i % 2 else f"o{i}", b"o")
+            for name in same[1:]:
+                v.add_file(name, name.encode())
+        b = bridge(image, driver)
+        try:
+            for name in same[1:]:
+                for typed in (name, name.upper(), name.lower()):
+                    lock, err = b.locate(0, typed)
+                    assert lock, (typed, err)
+                    b.free_lock(lock)
+                    assert b.read_file("/" + typed, 50, 0) == name.encode(), typed
+            assert b.locate(0, same[0]) == (0, 205)
+            b.put("/" + same[0], b"new")
+            okay(b.delete_object(0, same[1]))
+        finally:
+            b.shutdown_handler()
+            b.close()
+        ok, report = ex.fsck(image)
+        assert ok, report
+        with ex.ExFat(image) as v:
+            tree = v.walk()
+            assert v.read_file(tree[same[0]]) == b"new" and same[1] not in tree
+            assert all(v.read_file(tree[n]) == n.encode() for n in same[2:])
+
+
 CASES = [
     case_mount_and_read,
     case_exfat_off,
@@ -2602,6 +2639,7 @@ CASES = [
     case_fragmented_bitmap,
     case_labels,
     case_access_time,
+    case_same_hash,
 ]
 
 
